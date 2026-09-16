@@ -1,0 +1,22 @@
+# 原始高清照片（101 MB）：仅本地保留，仓库里用的是压缩后的 resources/
+.source-originals/
+
+# 云盘同步的临时文件（百度网盘会生成 *.<name>.uploading.cfg）
+*.baiduyun.uploading.cfg
+*.baiduyun.*
+*.sync.cfg
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Node（测试只用到内置模块，正常不会有；保险起见）
+node_modules/
+npm-debug.log*
+
+# 本地临时文件
+*.tmp
+*.log
