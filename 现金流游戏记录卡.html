@@ -861,12 +861,14 @@ table.reftbl tbody tr.on td{font-weight:700}
       }
       return has ? round2(sum) : numVal(legacyPath);
     }
-    /* 明细行里有“有名称却没金额”或金额填错 → 汇总对不上是同一处手误引起的，抑制连带报错 */
+    /* 明细行里有“有名称却没金额”、金额填错或为负 → 这一行的钱还算不出来，
+       拿它去推“非工资收入”对不对只会重复报错（缺首期支付 / 总成本不影响这个和，不算在内） */
     function detailRowsBad(kind) {
       var arr = (sheet.rows && sheet.rows[kind]) || [];
       for (var i = 0; i < arr.length; i++) {
         var p = parseNum(arr[i] && arr[i].amount);
         if (!p.ok) return true;
+        if (!p.blank && p.value < 0) return true;
         if (p.blank && normalizeText(arr[i] && arr[i].name) !== '') return true;
       }
       return false;
@@ -897,7 +899,11 @@ table.reftbl tbody tr.on td{font-weight:700}
     var nonLaborBroken = brokenCount('cur.', ['nonLabor']);
 
     var sumNonLabor = round2((i_interest||0) + (i_dividend||0) + (i_re||0) + (i_biz||0));
-    if (s_nonLabor !== null && !nearlyEq(s_nonLabor, sumNonLabor)) {
+    if (s_nonLabor === null && sumNonLabor > 0) {
+      /* 各项已经有金额却没填非工资收入：这跟“对不上”是一回事，不能因为留空就放过 */
+      addErr(SECTION_LABEL.cur, '非工资收入', 'cur.nonLabor',
+        '尚未填写（利息 / 股利 / 房地产 / 企业投资里已经有金额）');
+    } else if (s_nonLabor !== null && !nearlyEq(s_nonLabor, sumNonLabor)) {
       addErr(SECTION_LABEL.cur, '非工资收入', 'cur.nonLabor', '与“利息 + 股利 + 房地产 + 企业投资”之和不符');
     }
 
@@ -1040,8 +1046,9 @@ table.reftbl tbody tr.on td{font-weight:700}
     if (incomeSuspect > 1) {
       dropError('cur.nonLabor'); dropError('cur.totalIncome'); dropError('cur.cashflow');
     }
-    /* 资产行缺填或明细有“有名称没金额”时，“非工资收入 ≠ 各项之和”多半就是那一行没填完 */
-    if (assetIncomplete || detailBad) dropError('cur.nonLabor');
+    /* 只有“某项现金流还算不出来”时才放过“非工资收入不符”（报了也是重复）；
+       缺首期支付 / 总成本 / 贷款不影响这个和，所以不再因此吞掉非工资收入的错。 */
+    if (detailBad) dropError('cur.nonLabor');
     if (expenseBroken === 1) {
       dropError('cur.totalExpense'); dropError('cur.cashflow');
     }

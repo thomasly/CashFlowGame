@@ -499,7 +499,8 @@ ok(storage.size > 0, '数据已自动保存到 localStorage');
   ok(/总成本/.test(box.textContent), '面板同时报“总成本”');
   ok(documentStub.querySelector('[data-path="reRows.' + idx + '.down"]').classList.contains('miss'),
      '缺项输入框套上 miss 样式');
-  ok(!/非工资收入：/.test(box.textContent), '资产行缺填时不连带报“非工资收入”');
+  /* 资产现金流已经记上、非工资收入还没跟上 —— 这本身就是“对不上”，要一并报出来 */
+  ok(/非工资收入：/.test(box.textContent), '资产现金流已记但非工资收入没跟上 → 报“非工资收入”');
 
   /* 填齐资产明细 + 更新损益表与银行贷款（先只借钱、不动现金） */
   setField('reRows.' + idx + '.down', '4,000');

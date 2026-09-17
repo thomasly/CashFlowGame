@@ -686,6 +686,45 @@ function oneApartment(mutate) {
   ok(!/2,540|2,640/.test(errWhats(r)), '报错信息不泄漏正确数字');
 }
 {
+  /* 资产现金流已经记上、非工资收入却留空 → 就是“对不上”，不能因为留空就放过 */
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.cur.nonLabor = ''; }));
+  eq(errLabels(r), ['总收入', '非工资收入'],
+     '非工资收入留空而资产有现金流 → 判错（总收入也跟着对不上）');
+  ok(/尚未填写/.test(errWhats(r)), '留空时的文案是“尚未填写”');
+}
+{
+  /* 只填利息、非工资收入留空 → 同样判错 */
+  const r = CF.validateSheet(secretaryByDetails((s) => {
+    s.rows.div = [{ name: '', amount: '' }];
+    s.rows.re = [{ name: '', amount: '' }];
+    s.rows.biz = [{ name: '', amount: '' }];
+    s.reRows = [{ name: '', down: '', cost: '', mortgage: '' }];
+    s.bizRows = [{ name: '', down: '', cost: '', debt: '' }];
+    s.cur.interest = fmt(100);
+    s.cur.nonLabor = '';
+    s.cur.totalIncome = fmt(2600);
+    s.cur.cashflow = fmt(0);
+  }));
+  ok(errErrorsInclude(r, '非工资收入'), '只有利息也有人金额 → 非工资收入留空要判错');
+}
+{
+  /* 缺首期支付 / 总成本不再吞掉“非工资收入不符”（两件事各报一条） */
+  const r = CF.validateSheet(secretaryByDetails((s) => {
+    s.reRows[0].down = ''; s.reRows[0].cost = '';
+    s.cur.nonLabor = fmt(999);
+  }));
+  ok(errErrorsInclude(r, '非工资收入'), '首期支付 / 总成本缺填时仍要报“非工资收入不符”');
+  ok(errErrorsInclude(r, '首期支付') && errErrorsInclude(r, '总成本'), '缺项本身也各报一条');
+}
+{
+  /* 但“这一行的现金流还算不出来”时，不重复报非工资收入 */
+  const r = CF.validateSheet(secretaryByDetails((s) => {
+    s.rows.re[0].amount = '';
+    s.cur.nonLabor = fmt(999);
+  }));
+  eq(errLabels(r), ['分期购置的公寓 · 房地产现金流'], '现金流留空 → 只报该行，不连带报非工资收入');
+}
+{
   /* 老存档：明细行全空 → 回退到旧字段 cur.dividend / realEstate / business */
   const r = CF.validateSheet(secretaryByDetails((s) => {
     s.rows.div = [{ name: '', amount: '' }];
