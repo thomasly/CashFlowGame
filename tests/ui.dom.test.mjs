@@ -211,6 +211,9 @@ const eq = (a, e, name) => {
 const jserr = byId.get('jserr');
 ok(!/JS-ERROR/.test(jserr.textContent), `初始化无脚本错误（${jserr.textContent.slice(0, 150)}）`);
 ok((byId.get('btnCheck')._handlers.click || []).length > 0, '「检查」按钮已挂上 click 处理器');
+ok(!!byId.get('btnRevert'), '工具栏有「回到上次通过」按钮');
+ok(byId.get('btnRevert').disabled === true, '还没有回退点时「回到上次通过」是禁用的');
+ok((byId.get('btnRevert')._handlers.click || []).length > 0, '「回到上次通过」按钮已挂上 click 处理器');
 ok(!!documentStub._h.input, 'document 已挂 input 监听');
 
 function setField(path, value) {
@@ -221,6 +224,13 @@ function setField(path, value) {
   return n;
 }
 function blurField(path) { fireEvent(documentStub.querySelector('[data-path="' + path + '"]'), 'blur'); }
+function setCheckbox(path, checked) {
+  const n = documentStub.querySelector('[data-path="' + path + '"]');
+  if (!n) throw new Error('找不到复选框 ' + path);
+  n.checked = !!checked;
+  fireEvent(n, 'input');
+  return n;
+}
 function runCheck() { fireEvent(byId.get('btnCheck'), 'click'); return byId.get('result'); }
 
 /* ---- 步骤 0：12 种职业卡对照表已渲染 ---- */
@@ -357,8 +367,12 @@ function runCheck() { fireEvent(byId.get('btnCheck'), 'click'); return byId.get(
 {
   const box = runCheck();
   ok(box.classList.contains('show'), `点「检查」后面板可见（class=${box.className}）`);
+  /* 输入框一旦被改过，面板会被内联 display:none 隐藏；点检查必须把它清掉，否则面板永远看不见 */
+  ok(box.style.display === '', `点「检查」后面板的内联 display 已被清掉（实际 ${JSON.stringify(box.style.display)}）`);
   ok(box.textContent.length > 0, '面板有内容');
   ok(/玩家/.test(box.textContent), '未填玩家 → 提示玩家未填');
+  ok(byId.get('btnRevert').disabled === false, '点过一次检查后就有可返回的状态');
+  ok(/回到上次通过/.test(box.textContent), '❌ 面板里带“回到上次通过”入口');
 }
 
 /* ---- 步骤 3：填完必填项 → 通过 ---- */
@@ -414,6 +428,112 @@ function runCheck() { fireEvent(byId.get('btnCheck'), 'click'); return byId.get(
 
 /* ---- 步骤 8：本地保存 ---- */
 ok(storage.size > 0, '数据已自动保存到 localStorage');
+
+/* ---- 步骤 9：一键返回（此刻快车道等式正被改坏，处于 ❌ 状态）---- */
+{
+  const btn = byId.get('btnRevert');
+  ok(documentStub.querySelector('[data-path="fastTrack.newIncome"]').value === '60,000',
+     '改坏后的值是 60,000');
+  fireEvent(btn, 'click');
+  ok(documentStub.querySelector('[data-path="fastTrack.newIncome"]').value === '52,550',
+     '一键返回 → 值回到上次通过时的 52,550');
+  const box = byId.get('result');
+  ok(/已回到/.test(box.textContent), `返回后面板提示“已回到…”（${box.textContent.slice(0, 40)}）`);
+  ok(!box.classList.contains('bad') && !box.classList.contains('ok'), '返回后的面板是中性的（不染红也不染绿）');
+  ok(/上次核对基准/.test(box.textContent), '面板显示上次核对基准');
+  ok(!/JS-ERROR/.test(jserr.textContent), `返回过程没有脚本错误（${jserr.textContent.slice(0, 80)}）`);
+  fireEvent(btn, 'click');
+  ok(documentStub.querySelector('[data-path="fastTrack.newIncome"]').value === '52,550',
+     '再点一次仍是同一状态（幂等）');
+}
+
+/* ---- 步骤 10：记录一笔资产 —— 缺项提醒 + 首期支付付款核对 ---- */
+{
+  /* 开局结算：手头现金 = 月现金流 + 储蓄（此前的步骤已把月现金流改成 2,550，故 2,550 + 400 = 2,950）；
+     领走之后“银行储蓄”必须归零，否则判错 */
+  setField('cash.declared', '2,950');
+  ok(/银行储蓄/.test(runCheck().textContent), '领走起始现金却没把“银行储蓄”归零 → 判错');
+  setField('cur.savings', '');
+  setCheckbox('cash.savingsCancelled', true);
+  const cashBox = runCheck();
+  ok(/检查通过/.test(cashBox.textContent), `储蓄归零后通过（${cashBox.textContent.slice(0, 60)}）`);
+  ok(!/手头现金：/.test(cashBox.textContent), '储蓄归零后不再误报“手头现金与月现金流+储蓄不符”');
+
+  const before = documentStub.querySelectorAll('#tbl-income-re tbody tr').length;
+  fireEvent(byId.get('btn-add-inc-re'), 'click');
+  const idx = before;
+  setField('rows.re.' + idx + '.name', '分期购置的公寓');
+  setField('rows.re.' + idx + '.amount', '140');
+  /* 取“当前渲染出来的”三处名称输入框（DOM 桩不清空游离节点，不能用 [data-path] 计数） */
+  const cellInput = (tableId, rowIdx, cellIdx) => {
+    const tr = documentStub.querySelectorAll('#' + tableId + ' tbody tr')[rowIdx];
+    const td = tr && tr.children[cellIdx];
+    return td && td.children[0];
+  };
+  const vIncome = cellInput('tbl-income-re', idx, 0);
+  const vAsset = cellInput('tbl-asset-re', idx, 0);
+  const vDebt = cellInput('tbl-debt-detail', idx, 0);
+  ok(!!vIncome && !!vAsset && !!vDebt, '三处名称输入框都已渲染');
+  ok(vIncome.value === '分期购置的公寓' && vAsset.value === vIncome.value && vDebt.value === vIncome.value,
+     `新资产的名称在损益表 / 资产负债表 / 负债明细三处同步（${vIncome.value}/${vAsset.value}/${vDebt.value}）`);
+
+  let box = runCheck();
+  ok(/首期支付/.test(box.textContent), '只填名称与现金流 → 面板报“首期支付”');
+  ok(/总成本/.test(box.textContent), '面板同时报“总成本”');
+  ok(documentStub.querySelector('[data-path="reRows.' + idx + '.down"]').classList.contains('miss'),
+     '缺项输入框套上 miss 样式');
+  ok(!/非工资收入：/.test(box.textContent), '资产行缺填时不连带报“非工资收入”');
+
+  /* 填齐资产明细 + 更新损益表与银行贷款（先只借钱、不动现金） */
+  setField('reRows.' + idx + '.down', '4,000');
+  setField('reRows.' + idx + '.cost', '40,000');
+  setField('reRows.' + idx + '.mortgage', '36,000');
+  setField('cur.nonLabor', '140');
+  setField('cur.totalIncome', '13,340');
+  setField('cur.bankLoan', '13,000');
+  setField('cur.bankLoanExpense', '1,300');
+  setField('cur.totalExpense', '10,950');
+  setField('cur.cashflow', '2,390');
+  box = runCheck();
+  ok(/首期支付付款核对/.test(box.textContent), '资产填齐但现金没少 → 报首期支付付款核对');
+
+  /* 现金从 2,950 降到 1,950：付现 1,000 + 借 3,000 = 首付 4,000 */
+  setField('cash.declared', '1,950');
+  box = runCheck();
+  ok(/检查通过/.test(box.textContent),
+     `付现 + 借款 = 首付 → 通过（面板：${box.textContent.slice(0, 90)}）`);
+  ok(/首期支付付款核对|上次核对基准/.test(box.textContent), '面板底部显示上次核对基准');
+
+  const saved = JSON.parse(storage.get('cashflow-game-sheet-v1'));
+  ok(!!saved.base && Number(saved.base.downSum) === 4000, '记录卡里存下了付款基准（Σ首付 4,000）');
+  ok(!!saved.lastPass && !!saved.lastPass.data, '记录卡里存下了一键返回的快照');
+  ok(!saved.lastPass.data.lastPass, '快照里没有嵌套快照');
+}
+
+/* ---- 步骤 11：改坏 → 一键返回 ---- */
+{
+  setField('cur.totalExpense', '9,999');
+  setField('rows.re.1.amount', '999');
+  const box = runCheck();
+  ok(/总支出/.test(box.textContent), '改坏后检查不通过');
+  ok(/回到上次通过/.test(box.textContent), '❌ 面板里仍带“回到上次通过”入口');
+
+  fireEvent(byId.get('btnRevert'), 'click');
+  ok(documentStub.querySelector('[data-path="cur.totalExpense"]').value === '10,950',
+     '一键返回 → 总支出回到上次通过时的 10,950');
+  ok(byId.get('result').style.display === '', '一键返回后面板的内联 display 也被清掉（提示看得见）');
+  ok(documentStub.querySelector('[data-path="rows.re.1.amount"]').value === '140',
+     '一键返回 → 该资产的现金流回到 140');
+  ok(documentStub.querySelector('[data-path="reRows.1.down"]').value === '4,000',
+     '一键返回 → 首期支付仍在（快照恢复的是整张表）');
+  ok(!/JS-ERROR/.test(jserr.textContent), `返回过程没有脚本错误（${jserr.textContent.slice(0, 80)}）`);
+}
+
+/* ---- 步骤 12：清空后按钮回到禁用 ---- */
+{
+  fireEvent(byId.get('btnClear'), 'click');
+  ok(byId.get('btnRevert').disabled === true, '清空后“回到上次通过”回到禁用状态');
+}
 
 console.log('');
 if (bad.length) { console.log('失败：'); for (const f of bad) console.log('  ✗ ' + f); }

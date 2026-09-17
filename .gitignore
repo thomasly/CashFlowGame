@@ -20,3 +20,6 @@ npm-debug.log*
 # 本地临时文件
 *.tmp
 *.log
+
+# 本地验收证据（不提交）
+.dsh-artifacts/

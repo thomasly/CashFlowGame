@@ -220,6 +220,7 @@ table.reftbl tbody tr.on td{font-weight:700}
 <div class="toolbar">
   <span class="title">《富爸爸现金流》游戏记录卡</span>
   <button class="primary" id="btnCheck">检 查</button>
+  <button id="btnRevert" disabled title="还没有可返回的状态">回到上次通过</button>
   <button id="btnExport">导出 JSON</button>
   <button id="btnImport">导入 JSON</button>
   <button id="btnPrint">打印 / 导出 PDF</button>
@@ -400,11 +401,18 @@ table.reftbl tbody tr.on td{font-weight:700}
         <li><code>总收入 = 工资 + 非工资收入</code></li>
         <li><code>总支出 = 税金 + 住房抵押贷款 + 教育贷款 + 购车贷款 + 信用卡支出 + 额外支出 + 其他支出 + 孩子支出 + 银行贷款支出</code>（孩子支出计入总支出）</li>
         <li><code>月现金流 = 总收入 − 总支出</code></li>
-        <li>开局现金 = 月现金流 + 储蓄；但只有月现金流参与每月结算，储蓄是一次性的，拿到手后请将其从记录卡上注销。</li>
+        <li>开局现金 = 月现金流 + 储蓄；但只有月现金流参与每月结算，储蓄是一次性的，拿到手后请将其从记录卡上注销
+            （勾选“储蓄已注销”），并把资产负债表里的<b>“银行储蓄”归零</b> —— 那笔钱已经变成手头现金了。</li>
         <li>每次停在或经过“银行结算日”，向银行收取一次月现金流；忘了要求银行结算就失去这次机会。</li>
         <li>银行贷款以千为单位，<b>月息 10%</b>：每借 1,000 美元，损益表“银行贷款支出”每月增加 100 美元；每偿还 1,000 美元，该项每月减少 100 美元。</li>
         <li>除银行贷款外的其他负债必须一次性还清；“税金”“其他支出”“孩子支出”不能清偿。</li>
         <li>每位玩家最多 3 个孩子；孩子支出 = 孩子个数 × 每个孩子支出。</li>
+        <li>资产（房地产 / 企业投资）每一行都要成对填完：损益表的<b>名称 + 现金流</b>、资产负债表的<b>名称 + 首期支付 + 总成本</b>、
+            负债明细的<b>名称 + 贷款 / 负债</b>。名称三处共用一个字段，改一处其余两处自动同步。</li>
+        <li>买下资产后请把付款如实反映到<b>手头现金</b>（减少）或<b>银行贷款</b>（增加）上：点“检 查”时页面会核对
+            「手头现金减少量 + 银行贷款增加量 = 本次新增的首期支付」。</li>
+        <li>改坏了、一直通不过检查时，点顶部<b>“回到上次通过”</b>可以把整张记录卡退回最近一次检查通过
+            （还没通过过就退回第一次点检查）时的状态。</li>
         <li>本页所有数字需要您自己计算填写，页面不会自动联动；填完后点顶部“检 查”核对。</li>
       </ul>
     </details>
@@ -631,10 +639,18 @@ table.reftbl tbody tr.on td{font-weight:700}
   /* 行种类（两列：种类 + 现金流/金额），仅文字输入 */
   var STOCK_ROW_COUNT = 2, RE_ROW_COUNT = 3, BIZ_ROW_COUNT = 2;
 
+  /* 资产明细行：同一条资产在损益表（名称 + 现金流）、资产负债表（名称 + 首期支付 + 总成本）、
+     负债明细（名称 + 贷款 / 负债）三处出现，名称是同一个 data-path。 */
+  var ASSET_KINDS = [
+    { kind:'re',  label:'房地产',   arrKey:'reRows',  debtKey:'mortgage', debtLabel:'抵押贷款' },
+    { kind:'biz', label:'企业投资', arrKey:'bizRows', debtKey:'debt',     debtLabel:'贷款 / 负债' }
+  ];
+
   var SECTION_LABEL = {
     cur:'当前数值',
     kids:'孩子',
     cash:'起始现金',
+    asset:'资产明细',
     ft:'快车道',
     ref:'职业卡'
   };
@@ -649,9 +665,14 @@ table.reftbl tbody tr.on td{font-weight:700}
   ];
 
   function makeSheet() {
-    var s = { version:3, meta:{ jobType:'', player:'', auditor:'' },
+    var s = { version:4, meta:{ jobType:'', player:'', auditor:'' },
               cur:{}, edited:{}, children:{ count:'', perChild:'' },
               cash:{ declared:'', savingsCancelled:false, atGameStart:true },
+              /* base = 上次核对时的（手头现金 / 银行贷款 / Σ首期支付），首期支付付款核对用；
+                 downSum 留空 = 还没有基准（0 是合法的基准值，两者必须区分开） */
+              base:{ cash:'', loan:'', downSum:'', at:'' },
+              /* lastPass = 一键返回的回退点（最近一次检查通过时的整张记录卡） */
+              lastPass:null,
               stockRows:[], reRows:[], bizRows:[],
               rows:{ div:null, re:null, biz:null },
               fastTrack:{ player:'', auditor:'', nonLabor:'', initial:'', target:50000, newIncome:'',
@@ -757,6 +778,11 @@ table.reftbl tbody tr.on td{font-weight:700}
         if (errors[i].path === path) errors.splice(i, 1);
       }
     }
+    function dropWarn(path) {
+      for (var i = warnings.length - 1; i >= 0; i--) {
+        if (warnings[i].path === path) warnings.splice(i, 1);
+      }
+    }
 
     /* ---- A/B 逐字段检查：格式 + 与职业卡比对 ----
      * noNegative 控制“不能为负数”这条硬性检查：
@@ -818,10 +844,35 @@ table.reftbl tbody tr.on td{font-weight:700}
       addErr(SECTION_LABEL.cur, '孩子支出', 'cur.childExpense', '与“孩子个数 × 每个孩子支出”不符');
     }
 
+    /* ---- 收入明细行的合计 ----
+     * 股利 / 房地产 / 企业投资在页面上都是“名称 + 金额”的多行明细；
+     * 合计优先取明细，明细全空时回退到旧字段（老存档里只有汇总值，没有明细行）。 */
+    function incomeSum(kind, legacyPath) {
+      var arr = (sheet.rows && sheet.rows[kind]) || [];
+      var has = false, sum = 0;
+      for (var i = 0; i < arr.length; i++) {
+        if (normalizeText(arr[i] && arr[i].name) !== '') has = true;
+        var p = parseNum(arr[i] && arr[i].amount);
+        if (p.ok && !p.blank) { sum += p.value; has = true; }
+      }
+      return has ? round2(sum) : numVal(legacyPath);
+    }
+    /* 明细行里有“有名称却没金额”或金额填错 → 汇总对不上是同一处手误引起的，抑制连带报错 */
+    function detailRowsBad(kind) {
+      var arr = (sheet.rows && sheet.rows[kind]) || [];
+      for (var i = 0; i < arr.length; i++) {
+        var p = parseNum(arr[i] && arr[i].amount);
+        if (!p.ok) return true;
+        if (p.blank && normalizeText(arr[i] && arr[i].name) !== '') return true;
+      }
+      return false;
+    }
+
     /* ---- 算术 ---- */
-    var i_interest = numVal('cur.interest'), i_dividend = numVal('cur.dividend'),
-        i_re = numVal('cur.realEstate'), i_biz = numVal('cur.business'),
-        i_salary = numVal('cur.salary');
+    var i_interest = numVal('cur.interest'), i_salary = numVal('cur.salary');
+    var i_dividend = incomeSum('div', 'cur.dividend');
+    var i_re = incomeSum('re', 'cur.realEstate');
+    var i_biz = incomeSum('biz', 'cur.business');
     var s_nonLabor = numVal('cur.nonLabor'), s_totalIncome = numVal('cur.totalIncome'),
         s_totalExpense = numVal('cur.totalExpense'), s_cashflow = numVal('cur.cashflow');
 
@@ -864,13 +915,129 @@ table.reftbl tbody tr.on td{font-weight:700}
       addErr(SECTION_LABEL.cur, '月现金流', 'cur.cashflow', '与“总收入 − 总支出”不符');
     }
 
+    /* ---- 资产明细行：房地产 / 企业投资 ----
+     * 只要一行资产在任一处有值就算“已启用”，必须成对填完；整行全空则完全跳过。 */
+    var downSumNow = 0;           /* Σ 全部资产行的首期支付（空按 0） */
+    var assetIncomplete = false;  /* 有资产行缺填 → 抑制连带的汇总报错 */
+
+    function assetTag(kindLabel, idx, name) {
+      return name ? name : kindLabel + '第 ' + (idx + 1) + ' 行';
+    }
+    function checkAssetNum(path, label, p, blankWhat) {
+      if (!p.ok) { addErr(SECTION_LABEL.asset, label, path, '不是有效数字'); return; }
+      if (p.blank) { addErr(SECTION_LABEL.asset, label, path, blankWhat || '尚未填写'); return; }
+      if (p.value < 0) addErr(SECTION_LABEL.asset, label, path, '不能为负');
+    }
+
+    for (var ai = 0; ai < ASSET_KINDS.length; ai++) {
+      var aspec = ASSET_KINDS[ai];
+      var incArr = (sheet.rows && sheet.rows[aspec.kind]) || [];
+      var astArr = sheet[aspec.arrKey] || [];
+      var nRows = Math.max(incArr.length, astArr.length);
+      for (var ar = 0; ar < nRows; ar++) {
+        var incRow = incArr[ar] || { name:'', amount:'' };
+        var astRow = astArr[ar] || {};
+        var pName = normalizeText(incRow.name);
+        var pAmount = parseNum(incRow.amount);
+        var pDown = parseNum(astRow.down);
+        var pCost = parseNum(astRow.cost);
+        var pDebt = parseNum(astRow[aspec.debtKey]);
+        if (pName === '' && pAmount.blank && pDown.blank && pCost.blank && pDebt.blank) continue;
+
+        var tag = assetTag(aspec.label, ar, pName);
+        var namePath = 'rows.' + aspec.kind + '.' + ar + '.name';
+        var amountPath = 'rows.' + aspec.kind + '.' + ar + '.amount';
+        var downPath = aspec.arrKey + '.' + ar + '.down';
+        var costPath = aspec.arrKey + '.' + ar + '.cost';
+        var debtPath = aspec.arrKey + '.' + ar + '.' + aspec.debtKey;
+
+        if (pName === '') {
+          assetIncomplete = true;
+          addErr(SECTION_LABEL.asset, aspec.label + '第 ' + (ar + 1) + ' 行 · 名称', namePath,
+                 '尚未填写（这一行有金额，但没有对应的资产名称）');
+        }
+        if (pDown.ok && !pDown.blank && pDown.value > 0) downSumNow += pDown.value;
+        if (!(pDown.ok && !pDown.blank && pDown.value >= 0)) assetIncomplete = true;
+        checkAssetNum(downPath, tag + ' · 首期支付', pDown, '尚未填写');
+        if (!(pCost.ok && !pCost.blank && pCost.value >= 0)) assetIncomplete = true;
+        checkAssetNum(costPath, tag + ' · 总成本', pCost, '尚未填写');
+        if (!(pAmount.ok && !pAmount.blank && pAmount.value >= 0)) assetIncomplete = true;
+        checkAssetNum(amountPath, tag + ' · ' + aspec.label + '现金流', pAmount,
+                      '尚未填写（这笔资产的月现金流请填 0 或金额）');
+        /* 贷款 / 负债：留空只提示（现金全额买入是合法状态），填成文字或负数仍然判错 */
+        if (!pDebt.ok) {
+          addErr(SECTION_LABEL.asset, tag + ' · ' + aspec.debtLabel, debtPath, '不是有效数字');
+        } else if (pDebt.blank) {
+          pushWarn(SECTION_LABEL.asset, tag + ' · ' + aspec.debtLabel, debtPath, '尚未填写（全额现金买入请填 0）');
+        } else if (pDebt.value < 0) {
+          addErr(SECTION_LABEL.asset, tag + ' · ' + aspec.debtLabel, debtPath, '不能为负');
+        }
+      }
+    }
+    downSumNow = round2(downSumNow);
+
+    /* ---- 首期支付付款核对 ----
+     * 基准 = 上次核对时的（手头现金 / 银行贷款 / Σ首期支付）。
+     * Δ首付 > 0 时要求：(基准现金 − 手头现金) + (银行贷款 − 基准贷款) = Δ首付。 */
+    var baseObj = (sheet.base && typeof sheet.base === 'object') ? sheet.base : {};
+    var baseCashP = parseNum(baseObj.cash);
+    var baseDownP = parseNum(baseObj.downSum);
+    var baseLoanP = parseNum(baseObj.loan);
+    var hasBase = baseDownP.ok && !baseDownP.blank;
+    var deltaDown = hasBase ? round2(downSumNow - baseDownP.value) : 0;
+    var cashNowP = parseNum(getPath(sheet, 'cash.declared'));
+    var loanNowP = parseNum(getPath(sheet, 'cur.bankLoan'));
+    var cashNow = (cashNowP.ok && !cashNowP.blank) ? cashNowP.value : null;
+    var loanNow = (loanNowP.ok && !loanNowP.blank) ? loanNowP.value : 0;
+    var payment = { hasBase:hasBase, judged:false, ok:true, deltaDown:deltaDown, newBase:null };
+    function newBaseNow() {
+      return { cash: normalizeText(getPath(sheet, 'cash.declared')),
+               loan: normalizeText(getPath(sheet, 'cur.bankLoan')),
+               downSum: downSumNow };
+    }
+    if (hasBase && deltaDown > 0) {
+      if (!(baseCashP.ok && !baseCashP.blank)) {
+        /* 上次核对时没填手头现金 → 无从核对，只提示并重建基准 */
+        pushWarn(SECTION_LABEL.asset, '首期支付付款核对', 'cash.declared',
+                 '上次核对时没有填“手头现金”，这次无法核对首期支付的资金来源');
+        payment.newBase = newBaseNow();
+      } else if (cashNow === null) {
+        pushWarn(SECTION_LABEL.asset, '手头现金', 'cash.declared',
+                 '请填写手头现金，否则无法核对本次首期支付是从哪儿付的');
+      } else {
+        var dCash = round2(baseCashP.value - cashNow);
+        var dLoan = round2(loanNow - ((baseLoanP.ok && !baseLoanP.blank) ? baseLoanP.value : 0));
+        var paid = round2(dCash + dLoan);
+        payment.judged = true;
+        if (nearlyEq(paid, deltaDown)) {
+          payment.newBase = newBaseNow();
+        } else {
+          payment.ok = false;
+          var why;
+          if (nearlyEq(paid, 0)) why = '手头现金与银行贷款都没有任何变动';
+          else if (paid < deltaDown) why = '（手头现金减少量 + 银行贷款增加量）小于本次新增的首期支付';
+          else why = '（手头现金减少量 + 银行贷款增加量）大于本次新增的首期支付';
+          addErr(SECTION_LABEL.asset, '首期支付付款核对', 'cash.declared',
+                 why + ' —— 请确认首付已从手头现金扣除、或已计入负债栏“银行贷款”；' +
+                 '若本次核对前已卖出过资产，请以实际为准');
+        }
+      }
+    } else {
+      /* 还没有基准，或本次没有新增购买（含卖出资产）→ 不判定，直接推进基准 */
+      payment.newBase = newBaseNow();
+    }
+
     /* 单项格式错误时，抑制连带的汇总项报错 */
-    if (incomeBroken === 1 || nonLaborBroken === 1) {
+    var detailBad = detailRowsBad('div') || detailRowsBad('re') || detailRowsBad('biz');
+    var incomeSuspect = incomeBroken + nonLaborBroken + (detailBad ? 1 : 0);
+    if (incomeSuspect === 1) {
       dropError('cur.totalIncome'); dropError('cur.cashflow');
     }
-    if (incomeBroken + nonLaborBroken > 1) {
+    if (incomeSuspect > 1) {
       dropError('cur.nonLabor'); dropError('cur.totalIncome'); dropError('cur.cashflow');
     }
+    /* 资产行缺填或明细有“有名称没金额”时，“非工资收入 ≠ 各项之和”多半就是那一行没填完 */
+    if (assetIncomplete || detailBad) dropError('cur.nonLabor');
     if (expenseBroken === 1) {
       dropError('cur.totalExpense'); dropError('cur.cashflow');
     }
@@ -894,17 +1061,35 @@ table.reftbl tbody tr.on td{font-weight:700}
         '负债栏没有银行贷款，但支出栏有银行贷款支出，请核对');
     }
 
-    /* ---- 起始现金 ---- */
+    /* ---- 起始现金 ----
+     * 开局：起始现金 = 月现金流 + 储蓄，领走之后“银行储蓄”必须归零（储蓄是一次性的）。
+     * 所以核对“手头现金”时要用**领取前**的储蓄值：储蓄已经归零就回退到职业卡上的值，
+     * 否则玩家照规则把储蓄清零后，那笔钱反而变成了“对不上”的差额。 */
     var declared = numVal('cash.declared');
     var savings = numVal('cur.savings');
-    var startCash = round2((s_cashflow||0) + (savings||0));
-    if (declared !== null && (s_cashflow !== null || savings !== null) && !nearlyEq(declared, startCash)) {
+    var savingsCancelled = !!(sheet.cash && sheet.cash.savingsCancelled);
+    var savingsTaken = savingsCancelled || declared !== null;   /* 已经领走起始现金 */
+    var savingsForStart = (savings !== null && !nearlyEq(savings, 0))
+      ? savings
+      : ((career && career.savings) ? career.savings : 0);
+    var startCash = round2((s_cashflow||0) + savingsForStart);
+    /* 领走了却把“银行储蓄”留在卡上 → 判错（那笔钱已经变成手头现金，这一栏该归零） */
+    if (savingsTaken && savings !== null && savings > 0) {
+      addErr(SECTION_LABEL.cash, '银行储蓄', 'cur.savings',
+        '开局领走起始现金后应归零（储蓄是一次性的，拿到手即注销；领走的钱记在“手头现金”里）');
+    } else if (savingsTaken) {
+      /* 已经领走 → 归零是对的，不再拿“与职业卡不一致”去打扰玩家 */
+      dropWarn('cur.savings');
+    }
+    /* 首期支付付款核对生效时，现金与开局值不同是意料之中的，不再重复提示 */
+    if (!payment.judged && declared !== null && (s_cashflow !== null || savings !== null) &&
+        !nearlyEq(declared, startCash)) {
       pushWarn(SECTION_LABEL.cash, '手头现金', 'cash.declared',
         '与“月现金流 + 储蓄”不符（若已发生过交易，请以实际现金为准）');
     }
-    if (atStart && !(sheet.cash && sheet.cash.savingsCancelled) && savings !== null && !nearlyEq(savings, 0)) {
+    if (atStart && !savingsTaken && savings !== null && !nearlyEq(savings, 0)) {
       hints.push({ section:SECTION_LABEL.cash, label:'储蓄', path:'cash.savingsCancelled',
-        what:'开局领取起始现金后，储蓄是一次性的，请在游戏卡上注销（勾选“储蓄已注销”）' });
+        what:'开局领取起始现金后，储蓄是一次性的，请在游戏卡上注销（勾选“储蓄已注销”），并把“银行储蓄”归零' });
     }
 
     /* ---- 快车道 ---- */
@@ -979,7 +1164,41 @@ table.reftbl tbody tr.on td{font-weight:700}
     }
 
     return { ok:errors.length === 0, errors:errors, warnings:warnings, hints:hints,
-             career:career, startCash:startCash, logSum:logSum };
+             career:career, startCash:startCash, logSum:logSum,
+             downSum:downSumNow, payment:payment };
+  }
+
+  /* ------------------------------------------------------------------
+   * 4b. 快照（一键返回）
+   *     lastPass = { at, data }，data 是整张记录卡的深拷贝但不含 lastPass 自身，
+   *     所以反复快照也不会层层嵌套。
+   * ------------------------------------------------------------------ */
+  function makeSnapshot(sheet) {
+    var copy = {};
+    for (var k in sheet) {
+      if (!Object.prototype.hasOwnProperty.call(sheet, k)) continue;
+      if (k === 'lastPass') continue;
+      copy[k] = sheet[k];
+    }
+    return JSON.parse(JSON.stringify(copy));
+  }
+  function buildCheckpoint(sheet, iso) {
+    return { at: iso || '', data: makeSnapshot(sheet) };
+  }
+  function isValidCheckpoint(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    if (typeof obj.at !== 'string') return false;
+    var d = obj.data;
+    if (!d || typeof d !== 'object') return false;
+    if (!d.cur || typeof d.cur !== 'object') return false;
+    if (!d.meta || typeof d.meta !== 'object') return false;
+    if (!d.cash || typeof d.cash !== 'object') return false;
+    if (!d.rows || typeof d.rows !== 'object') return false;
+    return true;
+  }
+  function applySnapshot(sheet, snap) {
+    /* 返回一个全新的 sheet 对象，调用方替换自己的引用 */
+    return JSON.parse(JSON.stringify(snap.data));
   }
 
   /* 内置职业卡表自检：卡面印刷的总额必须与其明细一致 */
@@ -1004,9 +1223,12 @@ table.reftbl tbody tr.on td{font-weight:700}
               ALL_FIELDS:ALL_FIELDS, CUR_FIELDS:CUR_FIELDS, CARD_FIELDS:CARD_FIELDS,
               FIELD_BY_KEY:FIELD_BY_KEY, CUR_KEYS:CUR_KEYS,
               STOCK_ROW_COUNT:STOCK_ROW_COUNT, RE_ROW_COUNT:RE_ROW_COUNT, BIZ_ROW_COUNT:BIZ_ROW_COUNT,
+              ASSET_KINDS:ASSET_KINDS,
               makeSheet:makeSheet, applyCareerCard:applyCareerCard,
               normalizeText:normalizeText, parseNum:parseNum, fmtNum:fmtNum,
-              round2:round2, nearlyEq:nearlyEq, validateSheet:validateSheet, auditCareerTable:auditCareerTable };
+              round2:round2, nearlyEq:nearlyEq, validateSheet:validateSheet, auditCareerTable:auditCareerTable,
+              makeSnapshot:makeSnapshot, buildCheckpoint:buildCheckpoint,
+              isValidCheckpoint:isValidCheckpoint, applySnapshot:applySnapshot };
 
   root.CF = API;
   if (typeof module !== 'undefined' && module && module.exports) module.exports = API;
@@ -1304,7 +1526,7 @@ table.reftbl tbody tr.on td{font-weight:700}
   /* ---------------- 资产负债表 ---------------- */
   /* 左侧“资产”合计项（对应印刷表的 银行储蓄 / 股票·基金·存单 / 房地产 / 企业投资） */
   var tAsset = $('tbl-asset');
-  stmtRow(tAsset, '银行储蓄', numInput('cur.savings'), { hint:'一次性：开局并入起始现金后即注销' });
+  stmtRow(tAsset, '银行储蓄', numInput('cur.savings'), { hint:'一次性：开局并入起始现金后即注销（此栏要归零，领走的钱记在“手头现金”里）' });
   stmtRow(tAsset, '股票 / 基金 / 存单', numInput('cur.stockFunds'), { hint:'下面明细里“股数 × 每股成本”的合计金额' });
   stmtRow(tAsset, '房地产', numInput('cur.realEstateDown'), { hint:'下面明细里“首期支付”的合计' });
   stmtRow(tAsset, '企业投资', numInput('cur.businessDown'), { hint:'下面明细里“首期支付”的合计' });
@@ -1477,7 +1699,8 @@ table.reftbl tbody tr.on td{font-weight:700}
   cbNote.style.marginTop = '8px';
   cbNote.innerHTML = '起始现金 = <code>月现金流 + 储蓄</code>，由您自己计算后填入（页面不会自动计算）。' +
     '其中<b>只有月现金流参与每月结算</b>：每次停在或经过“银行结算日”向银行收取一次；' +
-    '储蓄是一次性的，拿到手即注销。<br>' +
+    '储蓄是一次性的：领走并填入“手头现金”之后，请把资产负债表里的<b>“银行储蓄”归零</b>（留着会被判错），' +
+    '“手头现金”也就等于<b>月现金流 + 职业卡上的储蓄</b>。<br>' +
     '检查分两个阶段：<b>对照职业卡阶段</b>（刚抄完卡片、还没开始交易）会逐项核对“当前数值”是否与职业卡一致；' +
     '<b>游戏中阶段</b>只核对算式关系（不比较职业卡），因为股利、房地产、企业投资、贷款余额等本来就会随游戏变动。';
   cashBox.appendChild(cbNote);
@@ -1572,7 +1795,9 @@ table.reftbl tbody tr.on td{font-weight:700}
     var p = t.getAttribute('data-path');
     var isNumField = !!CF.FIELD_BY_KEY[p.replace('cur.', '')] ||
                      p.indexOf('children.count') === 0 || p.indexOf('cash.declared') === 0 ||
-                     p.indexOf('fastTrack.') === 0 || /Rows\.\d+\.(down|cost|shares|price)$/.test(p) ||
+                     p.indexOf('fastTrack.') === 0 ||
+                     /Rows\.\d+\.(down|cost|shares|price|mortgage|debt)$/.test(p) ||
+                     /^rows\.(div|re|biz)\.\d+\.amount$/.test(p) ||
                      /log\.\d+\.amount$/.test(p);
     if (!isNumField) return;
     var raw = t.value;
@@ -1594,15 +1819,104 @@ table.reftbl tbody tr.on td{font-weight:700}
     }
   }
 
-  function findNode(path) {
-    return document.querySelector('[data-path="' + path + '"]');
+  /* 同一个 data-path 可能对应多个输入框（名称在损益表 / 资产负债表 / 负债明细各一个），标红时一起标 */
+  function markPath(path, cls) {
+    var nodes = document.querySelectorAll('[data-path="' + path + '"]');
+    for (var i = 0; i < nodes.length; i++) {
+      /* 已经标了红的字段不再套黄色提示（两种样式都改底色，黄的会盖住红的） */
+      if (cls === 'warn' && nodes[i].classList.contains('err')) continue;
+      nodes[i].classList.add(cls);
+    }
+  }
+
+  /* ---- 付款基准：上次核对时的（手头现金 / 银行贷款 / Σ首期支付） ---- */
+  function applyBaseFromCheck(res) {
+    var nb = res && res.payment && res.payment.newBase;
+    if (!nb) return;
+    var cur = sheet.base || {};
+    var same = Number(cur.downSum || 0) === Number(nb.downSum || 0) &&
+               CF.normalizeText(cur.cash) === CF.normalizeText(nb.cash) &&
+               CF.normalizeText(cur.loan) === CF.normalizeText(nb.loan);
+    if (same) return;
+    sheet.base = { cash:nb.cash, loan:nb.loan, downSum:nb.downSum, at:new Date().toISOString() };
+    markDirty();
+  }
+  function fmtWhen(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12:false });
+  }
+  function baseLineText() {
+    var b = sheet.base || {};
+    var cash = CF.normalizeText(b.cash) === '' ? '—' : b.cash;
+    var loan = CF.normalizeText(b.loan) === '' ? '—' : b.loan;
+    var when = fmtWhen(b.at);
+    return '上次核对基准：手头现金 ' + cash + ' / 银行贷款 ' + loan +
+           ' / 累计首付 ' + CF.fmtNum(Number(b.downSum) || 0) + (when ? '（' + when + '）' : '');
+  }
+  function footBlock() {
+    var foot = el('div', 'rfoot');
+    foot.appendChild(el('div', null, baseLineText()));
+    foot.appendChild(el('div', null,
+      '检查规则：各分项加总与“非工资收入 / 总收入 / 总支出 / 月现金流”的关系式；孩子支出 = 个数 × 每孩支出；' +
+      '银行贷款支出按“月息 10%”核对；开局领走起始现金后“银行储蓄”要归零、手头现金 = 月现金流 + 储蓄；' +
+      '资产明细行（名称 / 首期支付 / 总成本 / 现金流 / 贷款）成对填写，' +
+      '新增的首期支付要与“手头现金减少量 + 银行贷款增加量”相符；' +
+      '快车道核对“初始收入 + 所需增加额 = 新的收入”与记录表累计。' +
+      '若某个项目与职业卡不符而又不是您在游戏中的变动，会在“提示（不算错）”里点出来。'));
+    return foot;
+  }
+
+  /* ---- 一键返回：回到最近一次检查通过（或第一次检查）时的整张记录卡 ---- */
+  function canRevert() { return !!(sheet.lastPass && CF.isValidCheckpoint(sheet.lastPass)); }
+  function updateRevertButton() {
+    var b = $('btnRevert');
+    if (!b) return;
+    var can = canRevert();
+    b.disabled = !can;
+    b.title = can ? '把整张记录卡退回最近一次检查通过时的状态' : '还没有可返回的状态（先点一次“检 查”）';
+  }
+  function updateCheckpoint(res) {
+    /* 还没有回退点 → 以当前状态建立；本次检查通过 → 刷新回退点；不通过 → 保持不动 */
+    if (!sheet.lastPass || (res && res.ok)) {
+      sheet.lastPass = CF.buildCheckpoint(sheet, new Date().toISOString());
+      markDirty();
+    }
+    updateRevertButton();
+  }
+  function revertToLastPass() {
+    if (!canRevert()) return;
+    var cp = sheet.lastPass;
+    sheet = CF.applySnapshot(sheet, cp);
+    sheet.lastPass = cp;
+    jobSel.value = sheet.meta.jobType || '';
+    highlightRefRow(sheet.meta.jobType || '');
+    renderLog();
+    renderAllIncome();
+    renderAllDims();
+    fillForm();
+    save();
+    clearMarkers();
+    var when = fmtWhen(cp.at);
+    var box = $('result');
+    box.innerHTML = '';
+    box.style.display = '';
+    box.className = 'show';
+    box.appendChild(el('div', 'rhead',
+      '↩ 已回到' + (when ? ' ' + when : '') + ' 的状态（你刚才的修改已丢弃，可再点“检 查”重新核对）'));
+    box.appendChild(footBlock());
+    box.scrollIntoView({ behavior:'smooth', block:'start' });
+    updateRevertButton();
   }
 
   function runCheck() {
     clearMarkers();
     var res = CF.validateSheet(sheet);
+    applyBaseFromCheck(res);   /* 推进付款基准 */
+    updateCheckpoint(res);     /* 建立 / 刷新一键返回的回退点 */
     var box = $('result');
     box.innerHTML = '';
+    box.style.display = '';   /* 输入时被内联隐藏过，这里要显式清掉才看得见 */
     box.className = 'show ' + (res.ok ? 'ok' : 'bad');
 
     var head = el('div', 'rhead');
@@ -1610,6 +1924,22 @@ table.reftbl tbody tr.on td{font-weight:700}
       ? '✅ 检查通过：所有已填项目都正确'
       : '❌ 发现 ' + res.errors.length + ' 处问题，请对照下方位置修改（页面不会告诉您正确数字）';
     box.appendChild(head);
+
+    if (!res.ok) {
+      /* 改坏了、一直通不过时，允许一键退回最近一次通过的状态 */
+      var bar = el('div');
+      bar.style.cssText = 'padding:0 15px 10px';
+      var rb = el('button', 'addbtn', '↩ 回到上次通过');
+      rb.type = 'button';
+      rb.disabled = !canRevert();
+      rb.title = canRevert() ? '把整张记录卡退回最近一次检查通过时的状态' : '还没有可返回的状态';
+      rb.addEventListener('click', revertToLastPass);
+      bar.appendChild(rb);
+      var tip = el('span', 'formula', ' 改坏了？点这里把整张记录卡退回最近一次检查通过时的状态。');
+      tip.style.marginLeft = '8px';
+      bar.appendChild(tip);
+      box.appendChild(bar);
+    }
 
     if (res.errors.length) {
       var ul = el('ul');
@@ -1620,8 +1950,7 @@ table.reftbl tbody tr.on td{font-weight:700}
         li.appendChild(a);
         li.appendChild(el('span', 'what', e.label + '：' + e.what));
         ul.appendChild(li);
-        var n = findNode(e.path);
-        if (n) n.classList.add(e.what.indexOf('尚未填写') >= 0 ? 'miss' : 'err');
+        markPath(e.path, e.what.indexOf('尚未填写') >= 0 ? 'miss' : 'err');
       }
       box.appendChild(ul);
     }
@@ -1635,8 +1964,7 @@ table.reftbl tbody tr.on td{font-weight:700}
         li2.appendChild(el('span', 'sec', '【' + x.section + '】（提示，不算错）'));
         li2.appendChild(el('span', 'what', x.label + '：' + x.what));
         ul2.appendChild(li2);
-        var n2 = findNode(x.path);
-        if (n2 && !n2.classList.contains('err')) n2.classList.add('warn');
+        markPath(x.path, 'warn');
       }
       box.appendChild(ul2);
     }
@@ -1655,15 +1983,12 @@ table.reftbl tbody tr.on td{font-weight:700}
       box.appendChild(ul3);
     }
 
-    var foot = el('div', 'rfoot',
-      '检查规则：各分项加总与“非工资收入 / 总收入 / 总支出 / 月现金流”的关系式；孩子支出 = 个数 × 每孩支出；' +
-      '银行贷款支出按“月息 10%”核对；快车道核对“初始收入 + 所需增加额 = 新的收入”与记录表累计。' +
-      '若某个项目与职业卡不符而又不是您在游戏中的变动，会在“提示（不算错）”里点出来。');
-    box.appendChild(foot);
+    box.appendChild(footBlock());
 
     box.scrollIntoView({ behavior:'smooth', block:'start' });
   }
   $('btnCheck').addEventListener('click', runCheck);
+  $('btnRevert').addEventListener('click', revertToLastPass);
 
   /* ---------------- 本地保存 / 导入导出 ---------------- */
   var saveTimer = null;
@@ -1705,6 +2030,8 @@ table.reftbl tbody tr.on td{font-weight:700}
     }
     base.children = Object.assign(base.children, obj.children || {});
     base.cash = Object.assign(base.cash, obj.cash || {});
+    base.base = Object.assign({ cash:'', loan:'', downSum:'', at:'' }, obj.base || {});
+    base.lastPass = CF.isValidCheckpoint(obj.lastPass) ? obj.lastPass : null;
     base.fastTrack = Object.assign(base.fastTrack, obj.fastTrack || {});
     if (Array.isArray(obj.stockRows) && obj.stockRows.length) base.stockRows = obj.stockRows;
     if (Array.isArray(obj.reRows) && obj.reRows.length) base.reRows = obj.reRows;
@@ -1759,6 +2086,7 @@ table.reftbl tbody tr.on td{font-weight:700}
         fillForm();
         save();
         clearMarkers();
+        updateRevertButton();
         alert('导入成功。');
       } catch (err) { alert('导入失败：文件不是有效的记录卡 JSON。'); }
     };
@@ -1777,6 +2105,7 @@ table.reftbl tbody tr.on td{font-weight:700}
     fillForm();
     save();
     clearMarkers();
+    updateRevertButton();
     var r = $('result'); r.className = ''; r.style.display = 'none';
   });
 
@@ -1791,6 +2120,7 @@ table.reftbl tbody tr.on td{font-weight:700}
     if (bad.length) problems.push('内置职业卡数据自检失败：' + bad.join('；'));
 
     if (!byIdOk('btnCheck')) problems.push('找不到“检 查”按钮（#btnCheck）');
+    if (!byIdOk('btnRevert')) problems.push('找不到“回到上次通过”按钮（#btnRevert）');
     if ((byIdOk('btnCheck') && ($('btnCheck')._noHandler))) problems.push('“检 查”按钮未挂上事件');
 
     var bound = document.querySelectorAll('[data-path]').length;
@@ -1819,6 +2149,7 @@ table.reftbl tbody tr.on td{font-weight:700}
   renderAllDims();
   fillForm();
   markSavedState();
+  updateRevertButton();
 
   var initProblems = initChecklist();
   if (initProblems.length) {

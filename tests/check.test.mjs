@@ -79,7 +79,7 @@ function secretarySample(mutate) {
   s.cur.totalExpense = fmt(2600);      // 九项明细之和
   s.cur.cashflow = fmt(2540);          // 5,140 − 2,600
   // 当前数值：资产负债表
-  s.cur.savings = fmt(710);
+  s.cur.savings = '';                  // 开局领走起始现金后储蓄已归零（规则书第 12 页的卡片就是这样）
   s.cur.housingDebt = fmt(38000);
   s.cur.educationDebt = fmt(4000);
   s.cur.realEstateMortgage = fmt(36000);
@@ -90,10 +90,11 @@ function secretarySample(mutate) {
   if (mutate) mutate(s);
   return s;
 }
-/** 按卡填写阶段：所有数值都与职业卡一致（刚选完职业） */
+/** 按卡填写阶段：所有数值都与职业卡一致（刚选完职业，起始现金已领走、储蓄已归零） */
 function cardPhase(name, mutate) {
   const s = fillByCard(CF.makeSheet(), name);
   s.meta.player = '测试';
+  s.cur.savings = '';                  // 领走起始现金 → 银行储蓄归零
   s.cash.savingsCancelled = true;
   s.cash.atGameStart = true;
   if (mutate) mutate(s);
@@ -137,9 +138,10 @@ const errWhats = (r) => r.errors.map((e) => e.what).join(' | ');
   eq(errLabels(r).length, 0, '秘书样例错误条数');
 }
 {
-  // 医生：只填职业卡数值，当前=职业卡 → 也应为全对
+  // 医生：只填职业卡数值（起始现金已领走、储蓄已归零），当前=职业卡 → 也应为全对
   const s = fillByCard(CF.makeSheet(), '医生');
   s.meta.player = '测试';
+  s.cur.savings = '';
   s.cash.savingsCancelled = true;
   s.cur.bankLoan = ''; // 职业卡上没有银行贷款
   const r = CF.validateSheet(s);
@@ -155,6 +157,7 @@ const errWhats = (r) => r.errors.map((e) => e.what).join(' | ');
   for (const c of CF.CAREERS) {
     const s = fillByCard(CF.makeSheet(), c.name);
     s.meta.player = c.name;
+    s.cur.savings = '';                // 领走起始现金 → 银行储蓄归零
     s.cash.savingsCancelled = true;
     const r = CF.validateSheet(s);
     if (!r.ok) problems.push(c.name + '→' + errLabels(r).join('/'));
@@ -406,6 +409,7 @@ function errErrorsInclude(r, kw) {
   // 门卫：非工资收入 0（页面上留空表示 0，这里显式把总收入填成工资）< 总支出 970
   const s = fillByCard(CF.makeSheet(), '门卫');
   s.meta.player = '测试';
+  s.cur.savings = '';                  // 领走起始现金 → 银行储蓄归零
   s.cash.savingsCancelled = true;
   s.cash.atGameStart = true;
   s.cur.nonLabor = fmt(0);
@@ -421,28 +425,303 @@ function errErrorsInclude(r, kw) {
   ok(r.hints.some((h) => /储蓄/.test(h.what)), '储蓄未注销 → 提示');
 }
 {
-  // 手头现金与 月现金流+储蓄 不符 → 提示
+  // 手头现金与 月现金流+储蓄 不符 → 提示（储蓄归零后，参照值要回退到职业卡上的储蓄）
   const s = fillByCard(CF.makeSheet(), '医生');
   s.meta.player = '测试';
+  s.cur.savings = '';                  // 已领走并归零
   s.cash.savingsCancelled = true;
   s.cash.declared = fmt(1000);
   const r = CF.validateSheet(s);
   ok(r.warnings.some((w) => w.label === '手头现金'), '手头现金与月现金流+储蓄不符 → 提示');
   const s2 = fillByCard(CF.makeSheet(), '医生');
   s2.meta.player = '测试';
+  s2.cur.savings = '';
   s2.cash.savingsCancelled = true;
   s2.cash.declared = fmt(3950);
   const r2 = CF.validateSheet(s2);
   ok(!r2.warnings.some((w) => w.label === '手头现金'), '手头现金正确 → 无提示');
+  eq(r2.startCash, 3950, '储蓄已归零，起始现金仍按职业卡储蓄 400 计算');
 
   const s3 = fillByCard(CF.makeSheet(), '门卫');
   s3.meta.player = '测试';
+  s3.cur.savings = '';
   s3.cash.savingsCancelled = true;
   s3.cash.atGameStart = false;
   s3.cash.declared = fmt(1190 - 10);   // 比 月现金流630+储蓄560 差 10
   const r3 = CF.validateSheet(s3);
   eq(r3.startCash, 1190, '门卫起始现金 = 月现金流 630 + 储蓄 560');
   ok(r3.warnings.some((w) => w.label === '手头现金'), '手头现金少 10 → 出提示');
+}
+
+/* ================================================================== */
+/* 9b. 起始现金与“银行储蓄”归零（开局结算）                            */
+/* ================================================================== */
+{
+  // 正确状态：领走起始现金、储蓄归零 → 不该报任何东西
+  const s = fillByCard(CF.makeSheet(), '医生');
+  s.meta.player = '测试';
+  s.cur.savings = '';
+  s.cash.savingsCancelled = true;
+  s.cash.declared = fmt(3950);         // 月现金流 3,550 + 储蓄 400
+  const r = CF.validateSheet(s);
+  ok(r.ok, `储蓄归零 + 手头现金 3,950 → 通过：${errLabels(r).join('/')} ${errWhats(r)}`);
+  ok(!r.warnings.some((w) => w.label === '手头现金'),
+     '储蓄归零不再误报“手头现金与月现金流+储蓄不符”（这里曾经会误报）');
+}
+{
+  // 领走了钱却把储蓄留在卡上 → 判错
+  const s = fillByCard(CF.makeSheet(), '医生');
+  s.meta.player = '测试';
+  s.cash.declared = fmt(3950);
+  const r = CF.validateSheet(s);
+  ok(errErrorsInclude(r, '银行储蓄'), '领走起始现金却没把“银行储蓄”归零 → 判错');
+  ok(/归零/.test(errWhats(r)), '报错文案说明要归零');
+}
+{
+  // 勾了“储蓄已注销”但金额还在 → 同样判错
+  const s = fillByCard(CF.makeSheet(), '医生');
+  s.meta.player = '测试';
+  s.cash.savingsCancelled = true;
+  const r = CF.validateSheet(s);
+  ok(errErrorsInclude(r, '银行储蓄'), '勾了“储蓄已注销”却没归零 → 判错');
+}
+{
+  // 还没领（没填手头现金、也没勾注销）→ 只提示，不判错
+  const s = fillByCard(CF.makeSheet(), '医生');
+  s.meta.player = '测试';
+  const r = CF.validateSheet(s);
+  eq(errLabels(r), [], '还没领走起始现金 → 不判错');
+  ok(r.hints.some((h) => /注销/.test(h.what)), '还没领走 → 灰色提示去注销');
+}
+{
+  // 领走的钱忘了算进手头现金 → 仍然提示（金额对不上）
+  const s = fillByCard(CF.makeSheet(), '医生');
+  s.meta.player = '测试';
+  s.cur.savings = '';
+  s.cash.savingsCancelled = true;
+  s.cash.declared = fmt(3550);         // 少了 400
+  const r = CF.validateSheet(s);
+  eq(r.startCash, 3950, '起始现金仍是 3,550 + 400');
+  ok(r.warnings.some((w) => w.label === '手头现金'), '忘了把储蓄算进手头现金 → 提示');
+}
+
+/* ================================================================== */
+/* 10. 资产明细行（房地产 / 企业投资）                                 */
+/* ================================================================== */
+/**
+ * 秘书样例的「明细行」版本：只往页面上真正能输入的三个地方填
+ * —— 损益表明细（名称 + 现金流）、资产负债表明细（首期支付 + 总成本）、负债明细（贷款）。
+ */
+function secretaryByDetails(mutate) {
+  const s = CF.makeSheet();
+  s.meta.jobType = '秘书';
+  s.meta.player = '张军';
+  CF.applyCareerCard(s.cur, '秘书');
+  s.edited = {};
+  s.cur.salary = fmt(2500);
+  s.rows.div = [{ name: '能源公司', amount: fmt(100) }];
+  s.rows.re = [{ name: '分期购置的公寓', amount: fmt(140) }, { name: '4 套组合式公寓', amount: fmt(800) }];
+  s.rows.biz = [{ name: '电子游戏/弹子球公司', amount: fmt(1600) }];
+  s.reRows = [{ name: '', down: fmt(4000), cost: fmt(40000), mortgage: fmt(36000) },
+              { name: '', down: fmt(20000), cost: fmt(100000), mortgage: fmt(80000) }];
+  s.bizRows = [{ name: '', down: fmt(20000), cost: fmt(100000), debt: fmt(80000) }];
+  s.cur.nonLabor = fmt(2640);
+  s.cur.totalIncome = fmt(5140);
+  s.cur.tax = fmt(460); s.cur.housing = fmt(400); s.cur.car = fmt(80);
+  s.cur.creditCard = fmt(60); s.cur.extra = fmt(50); s.cur.other = fmt(570);
+  s.cur.childExpense = fmt(280); s.cur.perChild = fmt(140);
+  s.children.count = 2;
+  s.cur.bankLoanExpense = fmt(700); s.cur.bankLoan = fmt(7000);
+  s.cur.totalExpense = fmt(2600);
+  s.cur.cashflow = fmt(2540);
+  s.cur.savings = '';                  // 开局领走起始现金后储蓄已归零
+  s.cash.declared = fmt(2000);
+  s.cash.savingsCancelled = true;
+  s.cash.atGameStart = false;
+  if (mutate) mutate(s);
+  return s;
+}
+/** 最小场景：1 套公寓（首付 4,000），基准 = 现金 2,000 / 贷款 7,000 / Σ首付 40,000 */
+function oneApartment(mutate) {
+  return secretaryByDetails((s) => {
+    s.rows.div = [{ name: '能源公司', amount: fmt(100) }];
+    s.rows.re = [{ name: '分期购置的公寓', amount: fmt(140) }];
+    s.rows.biz = [{ name: '', amount: '' }];
+    s.reRows = [{ name: '', down: fmt(44000), cost: fmt(84000), mortgage: fmt(40000) }];
+    s.bizRows = [{ name: '', down: '', cost: '', debt: '' }];
+    s.cur.nonLabor = fmt(240);
+    s.cur.totalIncome = fmt(2740);
+    s.cur.cashflow = fmt(140);
+    s.base = { cash: fmt(2000), loan: fmt(7000), downSum: fmt(40000), at: '2026-03-05T06:00:00.000Z' };
+    if (mutate) mutate(s);
+  });
+}
+
+{
+  const r = CF.validateSheet(secretaryByDetails());
+  ok(r.ok, `按明细行填写的秘书样例应通过：${errLabels(r).join('/') || 'OK'} ${errWhats(r)}`);
+  eq(errLabels(r).length, 0, '明细行秘书样例错误条数');
+  eq(r.downSum, 44000, 'Σ首期支付 = 4,000 + 20,000 + 20,000');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.reRows[0].down = ''; }));
+  eq(errLabels(r), ['分期购置的公寓 · 首期支付'], '缺首期支付 → 只报该行首期支付');
+  ok(errWhats(r).indexOf('尚未填写') >= 0, '缺项文案含“尚未填写”（页面据此套虚线红样式）');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.reRows[0].cost = ''; }));
+  eq(errLabels(r), ['分期购置的公寓 · 总成本'], '缺总成本 → 只报该行总成本');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.rows.re[0].amount = ''; }));
+  eq(errLabels(r), ['分期购置的公寓 · 房地产现金流'],
+     '缺现金流 → 只报该行现金流（不连带报“非工资收入”）');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.rows.biz[0].name = ''; }));
+  eq(errLabels(r), ['企业投资第 1 行 · 名称'], '缺名称 → 报该行名称');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.reRows[0].mortgage = ''; }));
+  eq(errLabels(r), [], '贷款 / 负债留空 → 不判错（现金全额买入合法）');
+  ok(r.warnings.some((w) => w.label === '分期购置的公寓 · 抵押贷款'), '贷款 / 负债留空 → 出提示');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => {
+    s.rows.re.push({ name: '', amount: '' });
+    s.reRows.push({ name: '', down: '', cost: '', mortgage: '' });
+  }));
+  ok(r.ok, `整行全空的资产行不报错：${errLabels(r).join('/') || 'OK'}`);
+  eq(errLabels(r).length, 0, '空行错误条数');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.reRows[0].down = '四万'; }));
+  ok(errErrorsInclude(r, '首期支付') && errWhats(r).indexOf('不是有效数字') >= 0, '首付填文字 → 报不是有效数字');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.reRows[0].cost = fmt(-1); }));
+  ok(errErrorsInclude(r, '总成本') && errWhats(r).indexOf('不能为负') >= 0, '总成本为负 → 报不能为负');
+}
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.reRows[0].mortgage = '很多'; }));
+  ok(errErrorsInclude(r, '抵押贷款') && errWhats(r).indexOf('不是有效数字') >= 0,
+     '贷款填文字 → 判错（“填错”与“没有”是两回事）');
+}
+
+/* ================================================================== */
+/* 11. 非工资收入取“明细合计”（第 5 条）                              */
+/* ================================================================== */
+{
+  const r = CF.validateSheet(secretaryByDetails((s) => { s.rows.div[0].amount = fmt(0); }));
+  eq(errLabels(r), ['非工资收入'], '明细合计写错 → 只报非工资收入');
+  ok(!/2,540|2,640/.test(errWhats(r)), '报错信息不泄漏正确数字');
+}
+{
+  /* 老存档：明细行全空 → 回退到旧字段 cur.dividend / realEstate / business */
+  const r = CF.validateSheet(secretaryByDetails((s) => {
+    s.rows.div = [{ name: '', amount: '' }];
+    s.rows.re = [{ name: '', amount: '' }];
+    s.rows.biz = [{ name: '', amount: '' }];
+    s.reRows = [{ name: '', down: '', cost: '', mortgage: '' }];
+    s.bizRows = [{ name: '', down: '', cost: '', debt: '' }];
+    s.cur.dividend = fmt(100); s.cur.realEstate = fmt(940); s.cur.business = fmt(1600);
+  }));
+  ok(r.ok, `明细全空时回退旧字段：${errLabels(r).join('/') || 'OK'} ${errWhats(r)}`);
+}
+
+/* ================================================================== */
+/* 12. 首期支付付款核对（第 3 条 + 自动基准）                          */
+/* ================================================================== */
+{
+  const r = CF.validateSheet(oneApartment());
+  eq(r.payment.hasBase, true, '基准在 → hasBase');
+  eq(r.payment.judged, true, '有新增首付 → 进入判定');
+  eq(r.payment.deltaDown, 4000, 'Δ首付 = 4,000');
+  ok(!r.ok && errErrorsInclude(r, '首期支付付款核对'), '现金与银行贷款都没动 → 判错');
+  eq(r.payment.newBase, null, '判定不通过 → 不推进基准');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => { s.cash.declared = ''; }));
+  eq(r.payment.judged, false, '手头现金为空 → 不判定');
+  eq(r.errors.length, 0, '手头现金为空 → 不判错');
+  ok(r.warnings.some((w) => w.label === '手头现金'), '手头现金为空 → 只提示');
+  eq(r.payment.newBase, null, '手头现金为空 → 不推进基准');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => {
+    s.cash.declared = fmt(1000); s.cur.bankLoan = fmt(10000);
+    s.cur.bankLoanExpense = fmt(1000); s.cur.totalExpense = fmt(2900); s.cur.cashflow = fmt(-160);
+  }));
+  ok(r.ok, `付现 1,000 + 借 3,000 = 首付 4,000 → 通过：${errLabels(r).join('/')} ${errWhats(r)}`);
+  eq(r.payment.ok, true, '付款等式成立');
+  eq(r.payment.newBase.downSum, 44000, '等式成立 → 推进基准');
+  ok(!r.warnings.some((w) => w.label === '手头现金'),
+     '判定生效时不再重复提示“手头现金与月现金流+储蓄不符”');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => {
+    s.cash.declared = fmt(1500); s.cur.bankLoan = fmt(9000);
+    s.cur.bankLoanExpense = fmt(900); s.cur.totalExpense = fmt(2800); s.cur.cashflow = fmt(-60);
+  }));
+  ok(errErrorsInclude(r, '首期支付付款核对'), '付款不足 → 判错');
+  ok(/小于/.test(errWhats(r)), '文案指出“小于”');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => {
+    s.cash.declared = fmt(0); s.cur.bankLoan = fmt(20000);
+    s.cur.bankLoanExpense = fmt(2000); s.cur.totalExpense = fmt(3900); s.cur.cashflow = fmt(-1160);
+  }));
+  ok(errErrorsInclude(r, '首期支付付款核对'), '付款超出 → 判错');
+  ok(/大于/.test(errWhats(r)), '文案指出“大于”');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => { s.reRows[0].down = fmt(0); }));
+  eq(r.payment.judged, false, '卖出资产（Σ首付变小）→ 不判定');
+  eq(r.payment.newBase.downSum, 0, '卖出 → 基准直接跟上，不误报');
+  ok(r.ok, `卖出不会误报：${errLabels(r).join('/') || 'OK'}`);
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => { s.reRows[0].down = fmt(42000); }));
+  eq(r.payment.deltaDown, 2000, '首付改大 → 视为新增购买');
+  ok(errErrorsInclude(r, '首期支付付款核对'), '改大后付款没跟上 → 判错');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => { s.base = { cash: '', loan: '', downSum: '', at: '' }; }));
+  eq(r.payment.hasBase, false, '没有基准 → hasBase=false');
+  eq(r.payment.judged, false, '第一次检查 → 不判定');
+  eq(r.errors.length, 0, '第一次检查不报付款错误');
+  eq(r.payment.newBase.downSum, 44000, '第一次检查 → 建立基准');
+}
+{
+  const r = CF.validateSheet(oneApartment((s) => {
+    s.base = { cash: '', loan: fmt(7000), downSum: fmt(40000), at: '' };
+  }));
+  eq(r.payment.judged, false, '基准里没填过手头现金 → 不判定');
+  ok(r.warnings.some((w) => w.label === '首期支付付款核对'), '基准缺值 → 只提示');
+  ok(r.payment.newBase !== null, '基准缺值 → 重建基准（下次就能核对了）');
+}
+
+/* ================================================================== */
+/* 13. 快照（一键返回）                                                */
+/* ================================================================== */
+{
+  const s = secretaryByDetails();
+  const cp = CF.buildCheckpoint(s, '2026-03-05T06:00:00.000Z');
+  const snapshot = JSON.stringify(cp.data);
+  ok(!('lastPass' in cp.data), '快照里不含 lastPass（避免层层嵌套）');
+  s.cur.salary = fmt(9999);
+  s.rows.re.push({ name: '新买的', amount: fmt(50) });
+  eq(JSON.stringify(cp.data), snapshot, '快照是深拷贝：改原表不影响快照');
+  const back = CF.applySnapshot(s, cp);
+  eq(JSON.stringify(back), snapshot, 'applySnapshot 恢复出的内容与快照一致');
+  back.cur.salary = fmt(1);
+  eq(cp.data.cur.salary, fmt(2500), 'applySnapshot 返回的也是深拷贝');
+  ok(CF.isValidCheckpoint(cp), '正常快照通过校验');
+  ok(!CF.isValidCheckpoint(null), 'null 不是合法快照');
+  ok(!CF.isValidCheckpoint({ at: 'x' }), '缺 data 的快照不合法');
+  ok(!CF.isValidCheckpoint({ at: 'x', data: {} }), 'data 里没有记录卡字段的快照不合法');
+  s.lastPass = cp;
+  ok(!('lastPass' in CF.makeSnapshot(s)), 'makeSnapshot 会剔除 sheet 里已有的 lastPass');
 }
 
 /* ================================================================== */
