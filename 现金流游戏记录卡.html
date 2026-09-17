@@ -667,7 +667,7 @@ table.reftbl tbody tr.on td{font-weight:700}
   function makeSheet() {
     var s = { version:4, meta:{ jobType:'', player:'', auditor:'' },
               cur:{}, edited:{}, children:{ count:'', perChild:'' },
-              cash:{ declared:'', savingsCancelled:false, atGameStart:true },
+              cash:{ declared:'', savingsCancelled:false, atGameStart:true, settledAt:'' },
               /* base = 上次核对时的（手头现金 / 银行贷款 / Σ首期支付），首期支付付款核对用；
                  downSum 留空 = 还没有基准（0 是合法的基准值，两者必须区分开） */
               base:{ cash:'', loan:'', downSum:'', at:'' },
@@ -756,7 +756,11 @@ table.reftbl tbody tr.on td{font-weight:700}
   function validateSheet(sheet) {
     var errors = [], warnings = [], hints = [];
     var career = sheet.meta && sheet.meta.jobType ? CAREER_BY_NAME[sheet.meta.jobType] : null;
-    var atStart = !!(sheet.cash && sheet.cash.atGameStart);
+    /* 开局结算一旦完成（cash.settledAt 记了时间）游戏就算开始了：
+       对照职业卡阶段自动结束，之后不再拿职业卡去比对，也不再提示手头现金与开局值不符
+       —— 领走现金、存下储蓄、开始买卖之后，这些差异本来就是正常的。 */
+    var started = !!(sheet.cash && normalizeText(sheet.cash.settledAt) !== '');
+    var atStart = !!(sheet.cash && sheet.cash.atGameStart) && !started;
 
     function numVal(path) {
       var p = parseNum(getPath(sheet, path));
@@ -1081,12 +1085,18 @@ table.reftbl tbody tr.on td{font-weight:700}
       /* 已经领走 → 归零是对的，不再拿“与职业卡不一致”去打扰玩家 */
       dropWarn('cur.savings');
     }
-    /* 首期支付付款核对生效时，现金与开局值不同是意料之中的，不再重复提示 */
-    if (!payment.judged && declared !== null && (s_cashflow !== null || savings !== null) &&
-        !nearlyEq(declared, startCash)) {
+    /* 首期支付付款核对生效时、或游戏已经开始之后，现金与开局值不同都是意料之中的，不再提示 */
+    if (!started && !payment.judged && declared !== null &&
+        (s_cashflow !== null || savings !== null) && !nearlyEq(declared, startCash)) {
       pushWarn(SECTION_LABEL.cash, '手头现金', 'cash.declared',
         '与“月现金流 + 储蓄”不符（若已发生过交易，请以实际现金为准）');
     }
+    /* 开局结算：领走现金（= 月现金流 + 储蓄）+ 储蓄归零 + 金额对得上 → 游戏开始（由 UI 记下时间） */
+    var settlement = {
+      ready: savingsTaken && declared !== null && (savings === null || nearlyEq(savings, 0)),
+      ok: false, startCash: startCash, declared: declared
+    };
+    settlement.ok = settlement.ready && nearlyEq(declared, startCash);
     if (atStart && !savingsTaken && savings !== null && !nearlyEq(savings, 0)) {
       hints.push({ section:SECTION_LABEL.cash, label:'储蓄', path:'cash.savingsCancelled',
         what:'开局领取起始现金后，储蓄是一次性的，请在游戏卡上注销（勾选“储蓄已注销”），并把“银行储蓄”归零' });
@@ -1165,7 +1175,8 @@ table.reftbl tbody tr.on td{font-weight:700}
 
     return { ok:errors.length === 0, errors:errors, warnings:warnings, hints:hints,
              career:career, startCash:startCash, logSum:logSum,
-             downSum:downSumNow, payment:payment };
+             downSum:downSumNow, payment:payment,
+             started:started, settlement:settlement };
   }
 
   /* ------------------------------------------------------------------
@@ -1681,7 +1692,8 @@ table.reftbl tbody tr.on td{font-weight:700}
   cbPhaseInput.id = 'f-phase';
   cbPhaseInput.setAttribute('data-path', 'cash.atGameStart');
   cbPhase.appendChild(cbPhaseInput);
-  cbPhase.appendChild(document.createTextNode('对照职业卡阶段（勾选时，“当前数值”必须与职业卡完全一致）'));
+  cbPhase.appendChild(document.createTextNode(
+    '对照职业卡阶段（抄卡阶段逐项核对“当前数值”与职业卡；开局结算完成并检查通过后自动结束，重新勾选可再比对）'));
   cashBox.appendChild(cbPhase);
   var cbRow = el('div', 'kv');
   cbRow.appendChild(el('span', 'k', '手头现金：'));
@@ -1701,6 +1713,8 @@ table.reftbl tbody tr.on td{font-weight:700}
     '其中<b>只有月现金流参与每月结算</b>：每次停在或经过“银行结算日”向银行收取一次；' +
     '储蓄是一次性的：领走并填入“手头现金”之后，请把资产负债表里的<b>“银行储蓄”归零</b>（留着会被判错），' +
     '“手头现金”也就等于<b>月现金流 + 职业卡上的储蓄</b>。<br>' +
+    '<b>这一步做完、点“检 查”通过，就算正式开局</b>：页面会记下开局时间，自动结束“对照职业卡阶段”，' +
+    '之后不再逐项比对职业卡，也不再提示“手头现金与月现金流 + 储蓄不符”（游戏里本来就会变动）。<br>' +
     '检查分两个阶段：<b>对照职业卡阶段</b>（刚抄完卡片、还没开始交易）会逐项核对“当前数值”是否与职业卡一致；' +
     '<b>游戏中阶段</b>只核对算式关系（不比较职业卡），因为股利、房地产、企业投资、贷款余额等本来就会随游戏变动。';
   cashBox.appendChild(cbNote);
@@ -1773,6 +1787,8 @@ table.reftbl tbody tr.on td{font-weight:700}
     var p = t.getAttribute('data-path');
     if (!p) return;
     setPath(p, t.type === 'checkbox' ? t.checked : t.value);
+    /* 重新勾选“对照职业卡阶段”＝回到抄卡阶段：清掉“开局结算已完成”的记号 */
+    if (p === 'cash.atGameStart' && t.checked) sheet.cash.settledAt = '';
     /* 名称在两个地方出现（资产明细 + 负债明细），改一处同步另一处 */
     if (/\.name$/.test(p)) {
       var twins = document.querySelectorAll('[data-path="' + p + '"]');
@@ -1856,7 +1872,10 @@ table.reftbl tbody tr.on td{font-weight:700}
   }
   function footBlock() {
     var foot = el('div', 'rfoot');
-    foot.appendChild(el('div', null, baseLineText()));
+    var started = !!(sheet.cash && CF.normalizeText(sheet.cash.settledAt) !== '');
+    var when = started ? fmtWhen(sheet.cash.settledAt) : '';
+    foot.appendChild(el('div', null, baseLineText() +
+      ' · 阶段：' + (started ? '游戏中（开局结算已完成' + (when ? '，' + when : '') + '）' : '对照职业卡')));
     foot.appendChild(el('div', null,
       '检查规则：各分项加总与“非工资收入 / 总收入 / 总支出 / 月现金流”的关系式；孩子支出 = 个数 × 每孩支出；' +
       '银行贷款支出按“月息 10%”核对；开局领走起始现金后“银行储蓄”要归零、手头现金 = 月现金流 + 储蓄；' +
@@ -1912,6 +1931,15 @@ table.reftbl tbody tr.on td{font-weight:700}
   function runCheck() {
     clearMarkers();
     var res = CF.validateSheet(sheet);
+    /* 开局结算完成（且这次检查整体通过）→ 游戏正式开始：记下时间、自动结束「对照职业卡阶段」。
+       此后不再拿职业卡去比对，也不再提示“手头现金与月现金流 + 储蓄不符”。 */
+    if (res.ok && res.settlement && res.settlement.ok && !CF.normalizeText(sheet.cash.settledAt)) {
+      sheet.cash.settledAt = new Date().toISOString();
+      sheet.cash.atGameStart = false;
+      fillForm();
+      markDirty();
+      res = CF.validateSheet(sheet);   /* 重算：这一次检查就已经是“游戏中”阶段 */
+    }
     applyBaseFromCheck(res);   /* 推进付款基准 */
     updateCheckpoint(res);     /* 建立 / 刷新一键返回的回退点 */
     var box = $('result');

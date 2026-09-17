@@ -458,6 +458,23 @@ ok(storage.size > 0, '数据已自动保存到 localStorage');
   const cashBox = runCheck();
   ok(/检查通过/.test(cashBox.textContent), `储蓄归零后通过（${cashBox.textContent.slice(0, 60)}）`);
   ok(!/手头现金：/.test(cashBox.textContent), '储蓄归零后不再误报“手头现金与月现金流+储蓄不符”');
+  /* 结算完成 + 检查通过 → 正式开局：记下时间、自动结束「对照职业卡阶段」 */
+  const phaseNode = documentStub.querySelector('[data-path="cash.atGameStart"]');
+  ok(phaseNode && phaseNode.checked === false, '正式开局后“对照职业卡阶段”自动取消勾选');
+  const savedSheet = JSON.parse(storage.get('cashflow-game-sheet-v1'));
+  ok(!!savedSheet.cash.settledAt, `记录卡里存下了开局时间（${savedSheet.cash.settledAt}）`);
+  ok(/阶段：游戏中/.test(cashBox.textContent), '面板底部显示当前阶段为“游戏中”');
+  /* 开局后再改数字（其他支出 2,880 → 3,000）→ 不再出现“与职业卡数值不一致” */
+  setField('cur.other', '3,000');
+  setField('cur.totalExpense', '10,770');
+  setField('cur.cashflow', '2,430');
+  const afterStartBox = runCheck();
+  ok(/检查通过/.test(afterStartBox.textContent), '开局后改动与职业卡不同的数字仍通过');
+  ok(!/职业卡数值不一致/.test(afterStartBox.textContent), '开局后不再提示“与职业卡数值不一致”');
+  setField('cur.other', '2,880');
+  setField('cur.totalExpense', '10,650');
+  setField('cur.cashflow', '2,550');
+  ok(/检查通过/.test(runCheck().textContent), '改回后再次通过（后支出恢复 2,880）');
 
   const before = documentStub.querySelectorAll('#tbl-income-re tbody tr').length;
   fireEvent(byId.get('btn-add-inc-re'), 'click');

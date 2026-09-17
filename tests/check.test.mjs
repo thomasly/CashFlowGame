@@ -467,6 +467,75 @@ function errErrorsInclude(r, kw) {
   ok(r.ok, `储蓄归零 + 手头现金 3,950 → 通过：${errLabels(r).join('/')} ${errWhats(r)}`);
   ok(!r.warnings.some((w) => w.label === '手头现金'),
      '储蓄归零不再误报“手头现金与月现金流+储蓄不符”（这里曾经会误报）');
+  eq(r.settlement.ready, true, '结算动作已完成 → settlement.ready');
+  eq(r.settlement.ok, true, '手头现金对得上 → settlement.ok（UI 据此判定“正式开局”）');
+}
+
+/* ================================================================== */
+/* 9c. 开局结算完成 → 游戏开始，自动结束「对照职业卡阶段」              */
+/* ================================================================== */
+/** 已经正式开局的秘书卡：结算完成、记了 settledAt、勾选已自动取消 */
+function afterStart(mutate) {
+  const s = fillByCard(CF.makeSheet(), '秘书');
+  s.meta.player = '测试';
+  s.cur.savings = '';
+  s.cash.savingsCancelled = true;
+  s.cash.declared = fmt(1590);          // 月现金流 880 + 储蓄 710
+  s.cash.atGameStart = false;           // 由 UI 在判定开局时自动取消
+  s.cash.settledAt = '2026-03-05T06:00:00.000Z';
+  if (mutate) mutate(s);
+  return s;
+}
+{
+  // 开局后买了资产：非工资收入 / 总收入 / 月现金流 都与职业卡不同，也不该再收到“与职业卡不一致”
+  const s = afterStart();
+  s.cur.realEstate = fmt(300);
+  s.cur.nonLabor = fmt(300);
+  s.cur.totalIncome = fmt(2800);
+  s.cur.cashflow = fmt(1180);
+  s.cash.declared = fmt(1090);          // 首付花掉 500
+  const r = CF.validateSheet(s);
+  ok(r.ok, `开局后的正常变动应通过：${errLabels(r).join('/')} ${errWhats(r)}`);
+  eq(r.warnings.filter((w) => /职业卡数值不一致/.test(w.what)).length, 0,
+     '开局后不再出现「与职业卡数值不一致」提示');
+  ok(!r.warnings.some((w) => w.label === '手头现金'),
+     '开局后不再出现「手头现金与月现金流+储蓄不符」提示');
+  eq(r.started, true, 'started = true');
+}
+{
+  // 同一个状态、但还没记 settledAt（对照职业卡阶段仍勾着）→ 提示照旧
+  const s = afterStart((x) => {
+    x.cash.settledAt = ''; x.cash.atGameStart = true;
+    x.cur.realEstate = fmt(300); x.cur.nonLabor = fmt(300);
+    x.cur.totalIncome = fmt(2800); x.cur.cashflow = fmt(1180);
+    x.cash.declared = fmt(1090);
+  });
+  const r = CF.validateSheet(s);
+  ok(r.warnings.some((w) => /职业卡数值不一致/.test(w.what)),
+     '还没开局（对照阶段）→ 仍然提示与职业卡不一致');
+  ok(r.warnings.some((w) => w.label === '手头现金'), '还没开局 → 仍然提示手头现金不符');
+  eq(r.started, false, 'started = false');
+}
+{
+  // 结算做错了（忘了把储蓄算进现金）→ settlement.ok = false，不该被当成“开局”
+  const s = fillByCard(CF.makeSheet(), '秘书');
+  s.meta.player = '测试';
+  s.cur.savings = '';
+  s.cash.savingsCancelled = true;
+  s.cash.declared = fmt(880);           // 少了 710
+  const r = CF.validateSheet(s);
+  eq(r.settlement.ready, true, '动作做了 → ready');
+  eq(r.settlement.ok, false, '金额对不上 → 不能算开局');
+  ok(r.warnings.some((w) => w.label === '手头现金'), '金额对不上 → 仍然提示');
+}
+{
+  // 只填了现金但还没把储蓄归零 → 不算开局（那一栏还留着钱）
+  const s = fillByCard(CF.makeSheet(), '秘书');
+  s.meta.player = '测试';
+  s.cash.declared = fmt(1590);
+  const r = CF.validateSheet(s);
+  eq(r.settlement.ready, false, '储蓄没归零 → ready = false');
+  ok(errErrorsInclude(r, '银行储蓄'), '储蓄没归零 → 判错');
 }
 {
   // 领走了钱却把储蓄留在卡上 → 判错
