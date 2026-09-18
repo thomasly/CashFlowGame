@@ -547,10 +547,67 @@ ok(storage.size > 0, '数据已自动保存到 localStorage');
   ok(!/JS-ERROR/.test(jserr.textContent), `返回过程没有脚本错误（${jserr.textContent.slice(0, 80)}）`);
 }
 
+/* ---- 步骤 11b：阶段切换 —— 老鼠赛跑 → 快车道 ---- */
+{
+  const enter = byId.get('btnEnterFastTrack'), back = byId.get('btnBackToRatRace');
+  ok(!!enter && !!back, '工具栏有「进入快车道」与「回到老鼠赛跑」按钮');
+  ok(byId.get('pageRatRace').style.display !== 'none', '默认显示老鼠赛跑那一页');
+  ok(byId.get('pageFastTrack').style.display === 'none', '默认不显示快车道那一页');
+  ok(enter.classList.contains('dim'), `未达标时按钮是暗淡的（${enter.className}）`);
+
+  /* 把非工资收入抬到超过总支出（10,950）→ 按钮应该亮起来 */
+  setField('cur.nonLabor', '12,000');
+  ok(enter.classList.contains('ready'), `达标后按钮亮起（${enter.className}）`);
+  ok(/已达标/.test(byId.get('stagehint').textContent), '按钮旁提示已达标');
+
+  /* 新界面里快车道那一页在进入前是看不到的，所以那几项本来就是空的 */
+  for (const p of ['fastTrack.nonLabor', 'fastTrack.initial', 'fastTrack.newIncome', 'fastTrack.player']) {
+    setField(p, '');
+  }
+
+  fireEvent(enter, 'click');
+  const saved = JSON.parse(storage.get('cashflow-game-sheet-v1'));
+  eq(saved.stage, 'fast-track', '点按钮后进入快车道（stage 已保存）');
+  ok(byId.get('pageRatRace').style.display === 'none', '老鼠赛跑那一页被收起');
+  ok(byId.get('pageFastTrack').style.display !== 'none', '快车道那一页显示出来');
+  ok(enter.style.display === 'none' && back.style.display !== 'none', '进入后按钮换成「回到老鼠赛跑」');
+  /* 自动填好新阶段的现金流与目标：12,000 × 100 = 1,200,000 */
+  eq(documentStub.querySelector('[data-path="fastTrack.nonLabor"]').value, '12,000',
+     '快车道·非工资收入自动填好');
+  eq(documentStub.querySelector('[data-path="fastTrack.initial"]').value, '1,200,000',
+     '初始“现金流量日”收入 = 非工资收入 × 100');
+  eq(documentStub.querySelector('[data-path="fastTrack.target"]').value, '50,000',
+     '“快车道”所需增加的现金流量自动填 50,000');
+  eq(documentStub.querySelector('[data-path="fastTrack.newIncome"]').value, '1,250,000',
+     '新的“现金流量日”收入 = 初始 + 目标');
+  eq(documentStub.querySelector('[data-path="fastTrack.player"]').value, '张军',
+     '快车道的玩家名自动带过来');
+  const ftBox = runCheck();
+  ok(!/总支出：/.test(ftBox.textContent), '快车道里点检查不再报老鼠赛跑的错');
+
+  fireEvent(back, 'click');
+  const saved2 = JSON.parse(storage.get('cashflow-game-sheet-v1'));
+  eq(saved2.stage, 'rat-race', '回到老鼠赛跑（stage 已保存）');
+  ok(byId.get('pageRatRace').style.display !== 'none', '老鼠赛跑那一页回来了');
+  ok(byId.get('pageFastTrack').style.display === 'none', '快车道那一页收起');
+  ok(enter.style.display !== 'none' && enter.classList.contains('ready'),
+     '按钮换回「进入快车道」且仍然亮着（玩家可以随时再进）');
+  /* 再进去一次：非工资收入变了，且快车道收入表还空着 → 按新情况刷新 */
+  setField('cur.nonLabor', '13,000');
+  fireEvent(enter, 'click');
+  eq(documentStub.querySelector('[data-path="fastTrack.initial"]').value, '1,300,000',
+     '再进一次：初始收入按最新的非工资收入刷新（13,000 × 100）');
+  ok(!/JS-ERROR/.test(jserr.textContent), `阶段切换没有脚本错误（${jserr.textContent.slice(0, 80)}）`);
+  fireEvent(back, 'click');
+}
+
 /* ---- 步骤 12：清空后按钮回到禁用 ---- */
 {
   fireEvent(byId.get('btnClear'), 'click');
   ok(byId.get('btnRevert').disabled === true, '清空后“回到上次通过”回到禁用状态');
+  ok(byId.get('pageRatRace').style.display !== 'none', '清空后回到老鼠赛跑那一页');
+  ok(byId.get('pageFastTrack').style.display === 'none', '清空后快车道那一页收起');
+  ok(byId.get('btnEnterFastTrack').classList.contains('dim'), '清空后“进入快车道”按钮回到暗淡状态');
 }
 
 console.log('');

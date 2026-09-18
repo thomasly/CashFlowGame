@@ -34,7 +34,9 @@ const need = ['tbl-income-single', 'tbl-income-div', 'tbl-income-re', 'tbl-incom
   'tbl-ref', 'btn-refill', 'refill-job', 'refbox',
   'cashbox', 'ft-logbody', 'f-jobType', 'f-player', 'f-auditor',
   'f-ft-player', 'f-ft-auditor', 'f-ft-initial', 'f-ft-initial2', 'f-ft-target', 'f-ft-new',
-  'f-ft-new2', 'f-ft-nonlabor', 'f-ft-dream', 'btnCheck', 'btnRevert', 'btnExport', 'btnImport', 'btnPrint',
+  'f-ft-new2', 'f-ft-nonlabor', 'f-ft-dream', 'btnCheck', 'btnRevert',
+  'btnEnterFastTrack', 'btnBackToRatRace', 'stagehint', 'pageRatRace', 'pageFastTrack',
+  'btnExport', 'btnImport', 'btnPrint',
   'btnClear', 'fileInput', 'result', 'jserr', 'savestate'];
 const missing = need.filter((i) => !ids.has(i));
 ok(missing.length === 0, `关键元素齐全（缺失：${missing.join(', ') || '无'}）`);

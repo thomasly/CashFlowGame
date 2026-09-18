@@ -35,6 +35,31 @@ body{
 .toolbar button.primary{background:var(--accent);border-color:#2f6f4f;font-weight:700}
 .toolbar button.primary:hover{background:#3a8760}
 .toolbar .status{font-size:12px;color:#bdbdbd;min-width:70px}
+/* 阶段切换按钮：达标后要“亮起来”，没达标是暗淡的次级按钮 */
+.toolbar button.stage{
+  font-weight:700;letter-spacing:.5px;padding:6px 15px;
+  border-color:#3d6b56;background:#26493a;color:#d8f5e6;
+}
+.toolbar button.stage:hover{background:#2f5b48}
+.toolbar button.stage.dim{
+  opacity:.5;background:#2c2c2c;border-color:#4a4a4a;color:#cfcfcf;
+}
+.toolbar button.stage.dim:hover{opacity:.7;background:#383838}
+.toolbar button.stage.ready{
+  background:linear-gradient(135deg,#2f6f4f 0%,#3fae76 55%,#7fe0ac 100%);
+  border-color:#9bf3c6;color:#06281a;text-shadow:0 1px 0 rgba(255,255,255,.35);
+  animation:stagepulse 1.8s ease-in-out infinite;
+}
+.toolbar button.stage.ready:hover{filter:brightness(1.08)}
+.toolbar button.stage.back{background:#4a3a12;border-color:#a98526;color:#ffe9b0}
+.toolbar button.stage.back:hover{background:#5b4716}
+@keyframes stagepulse{
+  0%,100%{box-shadow:0 0 0 1px rgba(155,243,198,.45), 0 0 9px rgba(63,174,118,.55)}
+  50%    {box-shadow:0 0 0 2px rgba(155,243,198,.9),  0 0 20px rgba(63,174,118,.95)}
+}
+.stagehint{font-size:12px;color:#9fe6c0;white-space:nowrap}
+.stagehint.dim{color:#9a9a9a}
+@media (prefers-reduced-motion:reduce){ .toolbar button.stage.ready{animation:none} }
 
 .wrap{max-width:1240px;margin:0 auto;padding:16px 14px 80px}
 .paper{
@@ -204,6 +229,8 @@ table.reftbl tbody tr.on td{font-weight:700}
   :root{--bg:#fff}
   body{background:#fff;font-size:11.5px}
   .toolbar,#result,.addbtn,.del,.hinticon,.noprint{display:none !important}
+  /* 打印仍然两张卡都出：页面按阶段只显示一张，但纸质卡正反面都要 */
+  #pageRatRace,#pageFastTrack{display:block !important}
   .wrap{max-width:none;margin:0;padding:0}
   .paper{border:1.5px solid #000;box-shadow:none;margin:0 0 8px;padding:9px 11px;
          break-inside:avoid;page-break-inside:avoid}
@@ -221,6 +248,9 @@ table.reftbl tbody tr.on td{font-weight:700}
   <span class="title">《富爸爸现金流》游戏记录卡</span>
   <button class="primary" id="btnCheck">检 查</button>
   <button id="btnRevert" disabled title="还没有可返回的状态">回到上次通过</button>
+  <button class="stage" id="btnEnterFastTrack" title="非工资收入超过总支出后即可进入快车道">🚀 进入快车道</button>
+  <span class="stagehint dim" id="stagehint"></span>
+  <button class="stage back" id="btnBackToRatRace" style="display:none">↩ 回到老鼠赛跑</button>
   <button id="btnExport">导出 JSON</button>
   <button id="btnImport">导入 JSON</button>
   <button id="btnPrint">打印 / 导出 PDF</button>
@@ -413,6 +443,10 @@ table.reftbl tbody tr.on td{font-weight:700}
             「手头现金减少量 + 银行贷款增加量 = 本次新增的首期支付」。</li>
         <li>改坏了、一直通不过检查时，点顶部<b>“回到上次通过”</b>可以把整张记录卡退回最近一次检查通过
             （还没通过过就退回第一次点检查）时的状态。</li>
+        <li>两个阶段分成两页：老鼠赛跑（损益表 / 资产负债表）与快车道（记录卡背面）。
+            <b>非工资收入超过总支出</b>后，工具栏的「🚀 进入快车道」会亮起来，点一下即可进入
+            （不点就继续跑老鼠赛跑，这是允许的）；进入时会自动填好初始“现金流量日”收入
+            （= 非工资收入 × 100，千位四舍五入）与 50,000 的目标；「↩ 回到老鼠赛跑」可以随时回来。</li>
         <li>本页所有数字需要您自己计算填写，页面不会自动联动；填完后点顶部“检 查”核对。</li>
       </ul>
     </details>
@@ -639,6 +673,10 @@ table.reftbl tbody tr.on td{font-weight:700}
   /* 行种类（两列：种类 + 现金流/金额），仅文字输入 */
   var STOCK_ROW_COUNT = 2, RE_ROW_COUNT = 3, BIZ_ROW_COUNT = 2;
 
+  /* 损益表：收入明细项 / 支出栏九项（多处要用，放这里统一维护） */
+  var INCOME_KEYS = ['salary','interest','dividend','realEstate','business'];
+  var EXPENSE_KEYS = ['tax','housing','education','car','creditCard','extra','other','childExpense','bankLoanExpense'];
+
   /* 资产明细行：同一条资产在损益表（名称 + 现金流）、资产负债表（名称 + 首期支付 + 总成本）、
      负债明细（名称 + 贷款 / 负债）三处出现，名称是同一个 data-path。 */
   var ASSET_KINDS = [
@@ -665,7 +703,9 @@ table.reftbl tbody tr.on td{font-weight:700}
   ];
 
   function makeSheet() {
-    var s = { version:4, meta:{ jobType:'', player:'', auditor:'' },
+    var s = { version:5, meta:{ jobType:'', player:'', auditor:'' },
+              /* stage: 'rat-race' = 老鼠赛跑（损益表 / 资产负债表）；'fast-track' = 快车道 */
+              stage:'rat-race',
               cur:{}, edited:{}, children:{ count:'', perChild:'' },
               cash:{ declared:'', savingsCancelled:false, atGameStart:true, settledAt:'' },
               /* base = 上次核对时的（手头现金 / 银行贷款 / Σ首期支付），首期支付付款核对用；
@@ -753,6 +793,64 @@ table.reftbl tbody tr.on td{font-weight:700}
     return cur;
   }
 
+  /* ------------------------------------------------------------------
+   * 4a. 阶段（老鼠赛跑 / 快车道）与进入条件
+   *     规则第 5 页：非工资收入 > 总支出时，可以在任意一轮开始进入快车道；
+   *     初始“现金流量日”收入 = 非工资收入 × 100（千位四舍五入），目标 = 初始收入 + 50,000。
+   * ------------------------------------------------------------------ */
+  function numAt(sheet, path) {
+    var p = parseNum(getPath(sheet, path));
+    return (p.ok && !p.blank) ? p.value : null;
+  }
+  /* 收入明细的合计：有明细用明细，明细全空时回退到旧的汇总字段（老存档） */
+  function incomeDetailTotal(sheet, kind, legacyKey) {
+    var arr = (sheet.rows && sheet.rows[kind]) || [];
+    var has = false, sum = 0;
+    for (var i = 0; i < arr.length; i++) {
+      if (normalizeText(arr[i] && arr[i].name) !== '') has = true;
+      var p = parseNum(arr[i] && arr[i].amount);
+      if (p.ok && !p.blank) { sum += p.value; has = true; }
+    }
+    if (has) return round2(sum);
+    var l = parseNum(getPath(sheet, 'cur.' + legacyKey));
+    return (l.ok && !l.blank) ? l.value : 0;
+  }
+  /* 非工资收入：优先取玩家填的汇总值，没填就用各项之和 */
+  function passiveIncomeOf(sheet) {
+    var n = numAt(sheet, 'cur.nonLabor');
+    if (n !== null) return n;
+    return round2((numAt(sheet, 'cur.interest') || 0) +
+                  incomeDetailTotal(sheet, 'div', 'dividend') +
+                  incomeDetailTotal(sheet, 're', 'realEstate') +
+                  incomeDetailTotal(sheet, 'biz', 'business'));
+  }
+  function totalExpenseOf(sheet) {
+    var t = numAt(sheet, 'cur.totalExpense');
+    if (t !== null) return t;
+    var sum = 0;
+    for (var i = 0; i < EXPENSE_KEYS.length; i++) sum += (numAt(sheet, 'cur.' + EXPENSE_KEYS[i]) || 0);
+    return round2(sum);
+  }
+  /* 初始“现金流量日”收入 = 非工资收入 × 100，再按千位四舍五入（例：2,642 → 264,200 → 264,000） */
+  function initialCashflowFrom(passive) {
+    return Math.round((passive * 100) / 1000) * 1000;
+  }
+  function evaluateStage(sheet) {
+    sheet = sheet || {};
+    var passive = passiveIncomeOf(sheet), expense = totalExpenseOf(sheet);
+    var stage = (sheet.stage === 'fast-track') ? 'fast-track' : 'rat-race';
+    return { stage:stage, entered:stage === 'fast-track', passive:passive, expense:expense,
+             qualified:passive > expense };
+  }
+  /* 进入快车道时自动帮玩家填好的几项（首次进入才填，回来再进不覆盖已有数据） */
+  function fastTrackDefaults(sheet) {
+    var info = evaluateStage(sheet);
+    var initial = initialCashflowFrom(info.passive);
+    var target = 50000;
+    return { nonLabor: fmtNum(info.passive), initial: fmtNum(initial),
+             target: fmtNum(target), newIncome: fmtNum(round2(initial + target)) };
+  }
+
   function validateSheet(sheet) {
     var errors = [], warnings = [], hints = [];
     var career = sheet.meta && sheet.meta.jobType ? CAREER_BY_NAME[sheet.meta.jobType] : null;
@@ -761,6 +859,10 @@ table.reftbl tbody tr.on td{font-weight:700}
        —— 领走现金、存下储蓄、开始买卖之后，这些差异本来就是正常的。 */
     var started = !!(sheet.cash && normalizeText(sheet.cash.settledAt) !== '');
     var atStart = !!(sheet.cash && sheet.cash.atGameStart) && !started;
+    /* 已经进入快车道：规则说“在快车道，老鼠赛跑用的损益表 / 资产负债表不再使用”，
+       所以这一阶段只报快车道自己的问题，老鼠赛跑那边的数字当作冻结的历史记录 */
+    var inFastTrack = sheet.stage === 'fast-track';
+    function ratRaceSection(section) { return !inFastTrack || section === SECTION_LABEL.ft; }
 
     function numVal(path) {
       var p = parseNum(getPath(sheet, path));
@@ -773,9 +875,17 @@ table.reftbl tbody tr.on td{font-weight:700}
       return false;
     }
     function addErr(section, fieldLabel, path, what) {
+      if (!ratRaceSection(section)) return;
       errors.push({ section:section, label:fieldLabel, path:path, what:what });
     }
-    function pushWarn(section, label, path, what) { warnings.push({ section:section, label:label, path:path, what:what }); }
+    function pushWarn(section, label, path, what) {
+      if (!ratRaceSection(section)) return;
+      warnings.push({ section:section, label:label, path:path, what:what });
+    }
+    function pushHint(section, label, path, what) {
+      if (!ratRaceSection(section)) return;
+      hints.push({ section:section, label:label, path:path, what:what });
+    }
     /* 用于抑制“明细项自身格式错误”引起的连带汇总报错 */
     function dropError(path) {
       for (var i = errors.length - 1; i >= 0; i--) {
@@ -892,8 +1002,8 @@ table.reftbl tbody tr.on td{font-weight:700}
       }
       return n;
     }
-    var incomeKeys = ['salary','interest','dividend','realEstate','business'];
-    var expenseKeys = ['tax','housing','education','car','creditCard','extra','other','childExpense','bankLoanExpense'];
+    var incomeKeys = INCOME_KEYS;
+    var expenseKeys = EXPENSE_KEYS;
     var incomeBroken = brokenCount('cur.', incomeKeys);
     var expenseBroken = brokenCount('cur.', expenseKeys);
     var nonLaborBroken = brokenCount('cur.', ['nonLabor']);
@@ -1105,17 +1215,23 @@ table.reftbl tbody tr.on td{font-weight:700}
     };
     settlement.ok = settlement.ready && nearlyEq(declared, startCash);
     if (atStart && !savingsTaken && savings !== null && !nearlyEq(savings, 0)) {
-      hints.push({ section:SECTION_LABEL.cash, label:'储蓄', path:'cash.savingsCancelled',
-        what:'开局领取起始现金后，储蓄是一次性的，请在游戏卡上注销（勾选“储蓄已注销”），并把“银行储蓄”归零' });
+      pushHint(SECTION_LABEL.cash, '储蓄', 'cash.savingsCancelled',
+        '开局领取起始现金后，储蓄是一次性的，请在游戏卡上注销（勾选“储蓄已注销”），并把“银行储蓄”归零' );
     }
 
-    /* ---- 快车道 ---- */
+    /* ---- 快车道 ----
+     * 规则第 5 页：初始“现金流量日”收入 = 非工资收入 × 100（千位四舍五入）；
+     * 目标 = 初始收入 + $50,000。 */
     var ft = sheet.fastTrack || {};
     var ftNonLabor = numVal('fastTrack.nonLabor');
     var ftInitial = numVal('fastTrack.initial');
     var ftTarget = numVal('fastTrack.target');
     var ftNew = numVal('fastTrack.newIncome');
+    var expectInitial = (s_nonLabor !== null) ? initialCashflowFrom(s_nonLabor) : null;
 
+    if (inFastTrack && normalizeText(ft.player) === '') {
+      addErr(SECTION_LABEL.ft, '玩家', 'fastTrack.player', '尚未填写');
+    }
     if (ftNonLabor !== null && s_nonLabor !== null && !nearlyEq(ftNonLabor, s_nonLabor)) {
       pushWarn(SECTION_LABEL.ft, '您的非工资收入', 'fastTrack.nonLabor',
         '与损益表“非工资收入”不一致，请复核');
@@ -1129,9 +1245,9 @@ table.reftbl tbody tr.on td{font-weight:700}
       addErr(SECTION_LABEL.ft, '新的“现金流量日”收入', 'fastTrack.newIncome',
         '与“初始收入 + 所需增加的现金流量”不符');
     }
-    if (s_cashflow !== null && ftInitial !== null && !nearlyEq(ftInitial, s_cashflow)) {
+    if (expectInitial !== null && ftInitial !== null && !nearlyEq(ftInitial, expectInitial)) {
       pushWarn(SECTION_LABEL.ft, '初始“现金流量日”收入', 'fastTrack.initial',
-        '应等于您胜出时的月现金流，请复核');
+        '应等于您胜出时的非工资收入 × 100（千位四舍五入），请复核');
     }
 
     var log = ft.log || [], logSum = 0, logHasBad = false, logHasRow = false;
@@ -1155,13 +1271,13 @@ table.reftbl tbody tr.on td{font-weight:700}
 
     /* ---- 提示 ---- */
     if (s_cashflow !== null && s_cashflow < 0) {
-      hints.push({ section:'损益表', label:'月现金流', path:'cur.cashflow',
-        what:'月现金流为负：银行结算日若手头现金不足以支付到期款项即破产。破产时以首期支付的一半向银行出售资产，用所得偿付债务直到月现金流为正，并停赛 3 轮；住房抵押贷款与教育贷款保持不变' });
+      pushHint('损益表', '月现金流', 'cur.cashflow',
+        '月现金流为负：银行结算日若手头现金不足以支付到期款项即破产。破产时以首期支付的一半向银行出售资产，用所得偿付债务直到月现金流为正，并停赛 3 轮；住房抵押贷款与教育贷款保持不变' );
     }
     if (s_nonLabor !== null && s_totalExpense !== null && s_cashflow !== null && s_cashflow >= 0 &&
         s_nonLabor <= s_totalExpense) {
-      hints.push({ section:'鼠赛道', label:'非工资收入', path:'cur.nonLabor',
-        what:'非工资收入尚未超过总支出，还不能从“老鼠赛跑”进入“快车道”' });
+      pushHint('鼠赛道', '非工资收入', 'cur.nonLabor',
+        '非工资收入尚未超过总支出，还不能从“老鼠赛跑”进入“快车道”' );
     }
 
     /* ---- 胜利条件 ---- */
@@ -1170,20 +1286,21 @@ table.reftbl tbody tr.on td{font-weight:700}
     var reached = target !== null && ftInitial !== null && s_cashflow !== null &&
                   logHasRow && round2(logSum) >= target;
     if (dream) {
-      hints.push({ section:SECTION_LABEL.ft, label:'梦想', path:'fastTrack.dream',
-        what:'您已买下“梦想”——这正是快车道的获胜条件之一' });
+      pushHint(SECTION_LABEL.ft, '梦想', 'fastTrack.dream',
+        '您已买下“梦想”——这正是快车道的获胜条件之一' );
     } else if (reached) {
-      hints.push({ section:SECTION_LABEL.ft, label:'新的“现金流量日”收入', path:'fastTrack.newIncome',
-        what:'您的“现金流量日”收入已达到获胜目标：您已胜出' });
+      pushHint(SECTION_LABEL.ft, '新的“现金流量日”收入', 'fastTrack.newIncome',
+        '您的“现金流量日”收入已达到获胜目标：您已胜出' );
     } else if (ftInitial !== null && target !== null) {
-      hints.push({ section:SECTION_LABEL.ft, label:'新的“现金流量日”收入', path:'fastTrack.newIncome',
-        what:'尚未达到获胜目标（月现金流量增加 ' + fmtNum(target) + ' 美元，或最先买下“梦想”）' });
+      pushHint(SECTION_LABEL.ft, '新的“现金流量日”收入', 'fastTrack.newIncome',
+        '尚未达到获胜目标（月现金流量增加 ' + fmtNum(target) + ' 美元，或最先买下“梦想”）' );
     }
 
     return { ok:errors.length === 0, errors:errors, warnings:warnings, hints:hints,
              career:career, startCash:startCash, logSum:logSum,
              downSum:downSumNow, payment:payment,
-             started:started, settlement:settlement };
+             started:started, settlement:settlement,
+             stage:evaluateStage(sheet), expectInitial:expectInitial };
   }
 
   /* ------------------------------------------------------------------
@@ -1242,11 +1359,15 @@ table.reftbl tbody tr.on td{font-weight:700}
               FIELD_BY_KEY:FIELD_BY_KEY, CUR_KEYS:CUR_KEYS,
               STOCK_ROW_COUNT:STOCK_ROW_COUNT, RE_ROW_COUNT:RE_ROW_COUNT, BIZ_ROW_COUNT:BIZ_ROW_COUNT,
               ASSET_KINDS:ASSET_KINDS,
+              INCOME_KEYS:INCOME_KEYS, EXPENSE_KEYS:EXPENSE_KEYS,
               makeSheet:makeSheet, applyCareerCard:applyCareerCard,
               normalizeText:normalizeText, parseNum:parseNum, fmtNum:fmtNum,
               round2:round2, nearlyEq:nearlyEq, validateSheet:validateSheet, auditCareerTable:auditCareerTable,
               makeSnapshot:makeSnapshot, buildCheckpoint:buildCheckpoint,
-              isValidCheckpoint:isValidCheckpoint, applySnapshot:applySnapshot };
+              isValidCheckpoint:isValidCheckpoint, applySnapshot:applySnapshot,
+              passiveIncomeOf:passiveIncomeOf, totalExpenseOf:totalExpenseOf,
+              initialCashflowFrom:initialCashflowFrom, evaluateStage:evaluateStage,
+              fastTrackDefaults:fastTrackDefaults };
 
   root.CF = API;
   if (typeof module !== 'undefined' && module && module.exports) module.exports = API;
@@ -1809,6 +1930,7 @@ table.reftbl tbody tr.on td{font-weight:700}
     }
     var r = $('result');
     r.className = ''; r.style.display = 'none';
+    updateStageButtons();   /* 非工资收入 / 总支出一变，进入快车道的按钮就要跟着亮或暗 */
   });
 
   document.addEventListener('blur', function (ev) {
@@ -1851,6 +1973,98 @@ table.reftbl tbody tr.on td{font-weight:700}
       nodes[i].classList.add(cls);
     }
   }
+
+  /* ---------------- 阶段切换：老鼠赛跑 / 快车道 ----------------
+   * 规则第 5 页：非工资收入 > 总支出时可以在任意一轮开始进入快车道（不点就继续跑老鼠赛跑）。
+   * 两张表分开显示：进入快车道后只显示记录卡背面那一页。 */
+  function scrollTop() {
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  }
+  function clearResult() {
+    var r = $('result'); r.className = ''; r.style.display = 'none';
+  }
+  function updateStageButtons() {
+    var info = CF.evaluateStage(sheet);
+    var enter = $('btnEnterFastTrack'), back = $('btnBackToRatRace'), hint = $('stagehint');
+    if (!enter || !back || !hint) return;
+    enter.style.display = info.entered ? 'none' : '';
+    back.style.display = info.entered ? '' : 'none';
+    hint.style.display = '';
+    if (info.entered) {
+      enter.className = 'stage';
+      hint.className = 'stagehint';
+      hint.textContent = '快车道进行中';
+      return;
+    }
+    if (info.qualified) {
+      /* 达标 → 按钮亮起来（发光 + 脉冲），提示也点明差在哪里 */
+      enter.className = 'stage ready';
+      enter.title = '非工资收入 ' + CF.fmtNum(info.passive) + ' 已超过总支出 ' + CF.fmtNum(info.expense) +
+                    '，可以在任意一轮的开始进入快车道';
+      hint.className = 'stagehint';
+      hint.textContent = '✔ 已达标（非工资收入 > 总支出）';
+    } else {
+      enter.className = 'stage dim';
+      enter.title = '还没达标：要等“非工资收入”大于“总支出”才能进入快车道；也可以提前进入（会先确认）';
+      hint.className = 'stagehint dim';
+      hint.textContent = '未达标：非工资收入需 > 总支出';
+    }
+  }
+  function renderStage(goTop) {
+    var inFt = sheet.stage === 'fast-track';
+    var race = $('pageRatRace'), ft = $('pageFastTrack');
+    if (race) race.style.display = inFt ? 'none' : '';
+    if (ft) ft.style.display = inFt ? '' : 'none';
+    updateStageButtons();
+    if (goTop) scrollTop();
+  }
+  function enterFastTrack() {
+    if (sheet.stage === 'fast-track') return;
+    var info = CF.evaluateStage(sheet);
+    if (!info.qualified) {
+      if (!confirm('按规则，要“非工资收入大于总支出”才能从老鼠赛跑进入快车道。\n' +
+                   '现在还没达到（非工资收入 ' + CF.fmtNum(info.passive) + ' ／ 总支出 ' + CF.fmtNum(info.expense) +
+                   '），确定要提前进入吗？')) return;
+    }
+    sheet.stage = 'fast-track';
+    var ft = sheet.fastTrack;
+    var d = CF.fastTrackDefaults(sheet);
+    /* 自动填好“初始现金流量日收入 / 目标 / 新的收入”：
+       - 首次进入（还是空的）→ 按当前非工资收入填好；
+       - 又回到老鼠赛跑、再进来，且快车道的收入记录表还没有数据 → 按现在的情况刷新；
+       - 记录表里已经记了现金流量 → 不动，免得覆盖玩家在快车道的进度。 */
+    var log = ft.log || [], logHasAmount = false;
+    for (var li = 0; li < log.length; li++) {
+      var lp = CF.parseNum(log[li] && log[li].amount);
+      if (lp.ok && !lp.blank) logHasAmount = true;
+    }
+    if (CF.parseNum(ft.initial).blank || !logHasAmount) {
+      ft.initial = d.initial;
+      ft.nonLabor = d.nonLabor;
+      ft.target = d.target;
+      ft.newIncome = d.newIncome;
+    }
+    if (CF.normalizeText(ft.player) === '') ft.player = sheet.meta.player || '';
+    if (CF.normalizeText(ft.auditor) === '') ft.auditor = sheet.meta.auditor || '';
+    markDirty();
+    renderStage(true);
+    fillForm();
+    clearMarkers();
+    clearResult();
+    save();
+  }
+  function backToRatRace() {
+    if (sheet.stage !== 'fast-track') return;
+    sheet.stage = 'rat-race';
+    markDirty();
+    renderStage(true);
+    fillForm();
+    clearMarkers();
+    clearResult();
+    save();
+  }
+  $('btnEnterFastTrack').addEventListener('click', enterFastTrack);
+  $('btnBackToRatRace').addEventListener('click', backToRatRace);
 
   /* ---- 付款基准：上次核对时的（手头现金 / 银行贷款 / Σ首期支付） ---- */
   function applyBaseFromCheck(res) {
@@ -2019,6 +2233,7 @@ table.reftbl tbody tr.on td{font-weight:700}
     }
 
     box.appendChild(footBlock());
+    updateStageButtons();
 
     box.scrollIntoView({ behavior:'smooth', block:'start' });
   }
@@ -2067,6 +2282,7 @@ table.reftbl tbody tr.on td{font-weight:700}
     base.cash = Object.assign(base.cash, obj.cash || {});
     base.base = Object.assign({ cash:'', loan:'', downSum:'', at:'' }, obj.base || {});
     base.lastPass = CF.isValidCheckpoint(obj.lastPass) ? obj.lastPass : null;
+    base.stage = (obj.stage === 'fast-track') ? 'fast-track' : 'rat-race';
     base.fastTrack = Object.assign(base.fastTrack, obj.fastTrack || {});
     if (Array.isArray(obj.stockRows) && obj.stockRows.length) base.stockRows = obj.stockRows;
     if (Array.isArray(obj.reRows) && obj.reRows.length) base.reRows = obj.reRows;
@@ -2122,6 +2338,7 @@ table.reftbl tbody tr.on td{font-weight:700}
         save();
         clearMarkers();
         updateRevertButton();
+        renderStage();
         alert('导入成功。');
       } catch (err) { alert('导入失败：文件不是有效的记录卡 JSON。'); }
     };
@@ -2141,6 +2358,7 @@ table.reftbl tbody tr.on td{font-weight:700}
     save();
     clearMarkers();
     updateRevertButton();
+    renderStage();
     var r = $('result'); r.className = ''; r.style.display = 'none';
   });
 
@@ -2156,6 +2374,16 @@ table.reftbl tbody tr.on td{font-weight:700}
 
     if (!byIdOk('btnCheck')) problems.push('找不到“检 查”按钮（#btnCheck）');
     if (!byIdOk('btnRevert')) problems.push('找不到“回到上次通过”按钮（#btnRevert）');
+    if (!byIdOk('btnEnterFastTrack')) problems.push('找不到“进入快车道”按钮（#btnEnterFastTrack）');
+    if (!byIdOk('btnBackToRatRace')) problems.push('找不到“回到老鼠赛跑”按钮（#btnBackToRatRace）');
+    if (!byIdOk('pageRatRace')) problems.push('找不到老鼠赛跑那一页（#pageRatRace）');
+    if (!byIdOk('pageFastTrack')) problems.push('找不到快车道那一页（#pageFastTrack）');
+    if (!byIdOk('stagehint')) problems.push('找不到阶段提示（#stagehint）');
+    if ($('pageRatRace') && $('pageFastTrack')) {
+      var raceVisible = $('pageRatRace').style.display !== 'none';
+      var ftVisible = $('pageFastTrack').style.display !== 'none';
+      if (raceVisible === ftVisible) problems.push('两个阶段的表格没有正确分开显示');
+    }
     if ((byIdOk('btnCheck') && ($('btnCheck')._noHandler))) problems.push('“检 查”按钮未挂上事件');
 
     var bound = document.querySelectorAll('[data-path]').length;
@@ -2185,6 +2413,7 @@ table.reftbl tbody tr.on td{font-weight:700}
   fillForm();
   markSavedState();
   updateRevertButton();
+  renderStage();
 
   var initProblems = initChecklist();
   if (initProblems.length) {

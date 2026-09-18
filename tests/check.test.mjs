@@ -833,6 +833,104 @@ function oneApartment(mutate) {
 }
 
 /* ================================================================== */
+/* 14. 阶段：老鼠赛跑 → 快车道                                          */
+/* ================================================================== */
+{
+  /* 规则第 5 页：非工资收入 > 总支出才达标（秘书样例 2,640 > 2,600） */
+  const info = CF.evaluateStage(secretaryByDetails());
+  eq(info.stage, 'rat-race', '默认在老鼠赛跑');
+  eq(info.entered, false, '默认没进快车道');
+  eq(info.passive, 2640, '非工资收入 = 2,640');
+  eq(info.expense, 2600, '总支出 = 2,600');
+  eq(info.qualified, true, '非工资收入 > 总支出 → 达标');
+}
+{
+  const s = secretaryByDetails((x) => { x.cur.totalExpense = fmt(3000); x.cur.cashflow = fmt(2140); });
+  eq(CF.evaluateStage(s).qualified, false, '总支出更高 → 未达标');
+}
+{
+  const s = secretaryByDetails((x) => { x.cur.totalExpense = fmt(2640); x.cur.cashflow = fmt(2500); });
+  eq(CF.evaluateStage(s).qualified, false, '两者相等 → 未达标（规则是“大于”）');
+}
+{
+  /* 没填汇总值时用各项之和判断 */
+  const s = secretaryByDetails((x) => { x.cur.nonLabor = ''; x.cur.totalExpense = ''; });
+  const info = CF.evaluateStage(s);
+  eq(info.passive, 2640, '非工资收入留空 → 用明细合计 2,640');
+  eq(info.expense, 2600, '总支出留空 → 用九项之和 2,600');
+  eq(info.qualified, true, '仍能判出已达标');
+}
+{
+  /* 自动填：初始收入 = 非工资收入 × 100（千位四舍五入）；目标 = 50,000；新收入 = 两者相加 */
+  const d = CF.fastTrackDefaults(secretaryByDetails());
+  eq(d.nonLabor, '2,640', '非工资收入带过去');
+  eq(d.initial, '264,000', '2,640 × 100 = 264,000');
+  eq(d.target, '50,000', '“快车道”所需增加的现金流量 = 50,000');
+  eq(d.newIncome, '314,000', '新的“现金流量日”收入 = 264,000 + 50,000');
+}
+{
+  eq(CF.initialCashflowFrom(2642), 264000, '2,642 → 264,200 → 千位四舍五入 264,000');
+  eq(CF.initialCashflowFrom(2645), 265000, '2,645 → 264,500 → 千位四舍五入 265,000');
+  eq(CF.initialCashflowFrom(2644), 264000, '2,644 → 264,400 → 264,000');
+  eq(CF.initialCashflowFrom(0), 0, '非工资收入 0 → 0');
+}
+{
+  /* 快车道里：老鼠赛跑那边的错不再报，快车道自己的问题照报 */
+  const s = secretaryByDetails((x) => {
+    x.stage = 'fast-track';
+    x.cur.totalExpense = fmt(9999);      // 老鼠赛跑的错误
+    x.cur.cashflow = fmt(-4000);
+    x.cur.nonLabor = '';                 // 老鼠赛跑的错误
+    x.fastTrack.player = '';             // 快车道的必填项
+    x.fastTrack.target = '';
+  });
+  const r = CF.validateSheet(s);
+  const labels = errLabels(r);
+  ok(labels.length === 2 && labels.includes('玩家') && labels.includes('所需增加的现金流量'),
+     `快车道阶段只报快车道的问题（实际：${labels.join('/')}）`);
+  eq(r.stage.entered, true, 'stage.entered = true');
+  eq(r.warnings.length, 0, '老鼠赛跑那边的提示也一并停掉');
+}
+{
+  /* 进入快车道并自动填好之后 → 通过 */
+  const s = secretaryByDetails((x) => {
+    x.stage = 'fast-track';
+    const d = CF.fastTrackDefaults(x);
+    x.fastTrack.player = '张军'; x.fastTrack.auditor = '李明';
+    x.fastTrack.nonLabor = d.nonLabor; x.fastTrack.initial = d.initial;
+    x.fastTrack.target = d.target; x.fastTrack.newIncome = d.newIncome;
+  });
+  const r = CF.validateSheet(s);
+  ok(r.ok, `自动填好后应通过：${errLabels(r).join('/')} ${errWhats(r)}`);
+  eq(r.expectInitial, 264000, '期望的初始收入 = 非工资收入 × 100');
+}
+{
+  /* 初始收入照旧抄“月现金流” → 提示改成 ×100 的口径 */
+  const s = secretaryByDetails((x) => {
+    x.stage = 'fast-track';
+    x.fastTrack.player = '张军';
+    x.fastTrack.initial = fmt(2540);     // 旧口径
+    x.fastTrack.target = fmt(50000);
+    x.fastTrack.newIncome = fmt(52540);
+  });
+  const r = CF.validateSheet(s);
+  ok(r.warnings.some((w) => w.label === '初始“现金流量日”收入'),
+     '初始收入与“非工资收入 × 100”不符 → 出提示');
+  ok(!/264,000|264000/.test(r.warnings.map((w) => w.what).join(' ')), '提示里不写出正确数字');
+}
+{
+  /* 回到老鼠赛跑：完整校验恢复 */
+  const s = secretaryByDetails((x) => { x.stage = 'rat-race'; x.cur.totalExpense = fmt(9999); });
+  ok(errErrorsInclude(CF.validateSheet(s), '总支出'), '老鼠赛跑阶段照常报总支出不符');
+}
+{
+  /* 老存档没有 stage 字段 → 当作老鼠赛跑 */
+  const s = secretaryByDetails((x) => { delete x.stage; });
+  eq(CF.evaluateStage(s).stage, 'rat-race', '缺 stage 字段 → 老鼠赛跑');
+  eq(CF.evaluateStage(null).stage, 'rat-race', 'null 也不炸，按老鼠赛跑处理');
+}
+
+/* ================================================================== */
 console.log('\n──────────────────────────────────────────');
 if (failures.length) {
   console.log('失败用例：');
