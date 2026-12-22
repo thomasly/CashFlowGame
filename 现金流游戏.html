@@ -1,0 +1,1493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>《富爸爸现金流》网页版</title>
+<style>
+:root{
+  --bg:#0c131b; --panel:#16212d; --panel2:#1b2a3a; --line:#26394b;
+  --ink:#e8eef4; --dim:#8fa3b5; --gold:#f0c35a; --green:#3ecf8e; --red:#e4585b;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:radial-gradient(1200px 600px at 50% -10%,#173042 0%,#0c131b 60%);color:var(--ink);
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.5}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:#223244;color:var(--ink);padding:7px 14px}
+button:hover{background:#2b3f55}
+button.primary{background:linear-gradient(180deg,#2f9c6e,#237a55);border-color:#3ecf8e;color:#06281a;font-weight:700}
+button.primary:hover{filter:brightness(1.08)}
+button.ghost{background:transparent;color:var(--dim);padding:5px 10px;font-size:13px}
+button.ghost:hover{color:var(--ink);background:#1e2d3d}
+button:disabled{opacity:.4;cursor:not-allowed}
+input{font:inherit;background:#0f1a25;border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:6px 9px}
+input:focus{outline:2px solid #2f8a5f}
+.dim{color:var(--dim)}
+.pos{color:var(--green)} .neg{color:var(--red)}
+
+/* ---------- setup ---------- */
+.setup{max-width:560px;margin:0 auto;padding:44px 16px 60px;text-align:center}
+.setup .logo{font-size:54px;line-height:1}
+.setup h1{font-size:30px;margin:8px 0 4px;letter-spacing:2px}
+.setup .sub{color:var(--dim);margin:0 0 22px}
+.setup-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 18px 20px;text-align:left}
+.setup-title{font-size:13px;color:var(--dim);margin-bottom:10px;letter-spacing:1px}
+.prow{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.pdot{width:12px;height:12px;border-radius:50%;flex:0 0 12px}
+.pname{flex:1;min-width:0}
+.toggle{min-width:110px;font-size:13px}
+.toggle.bot{background:#2b2240;border-color:#6a4f9a;color:#d9c2ff}
+.setup-actions{margin:12px 0 6px}
+.start{width:100%;margin-top:10px;padding:12px;font-size:17px;letter-spacing:2px}
+.setup-rules{font-size:13px;color:var(--dim);margin-top:18px;line-height:1.8}
+
+/* ---------- game ---------- */
+.topbar{display:flex;align-items:center;gap:14px;padding:10px 18px;background:#101a24;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
+.brand{font-weight:800;letter-spacing:1px}
+.roundinfo{flex:1;font-size:14px;color:#b9c9d8}
+.topacts{display:flex;gap:6px}
+.fttag{background:#3a2f5c;color:#c9b3ff;border-radius:5px;padding:1px 6px;font-size:12px}
+.game{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:16px;max-width:1560px;margin:0 auto}
+@media (max-width:980px){.game{grid-template-columns:1fr}}
+
+/* board */
+.board{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(7,1fr);gap:4px;aspect-ratio:1/1;width:100%;max-width:760px;margin:0 auto}
+.cell{border-radius:9px;background:#182635;border:1px solid #24384a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:2px;overflow:hidden}
+.cell .cl{font-size:11px;line-height:1.15;text-align:center;color:#cfe0ee}
+.cell .ct{display:flex;gap:2px;flex-wrap:wrap;justify-content:center}
+.t-opp{background:#16382c;border-color:#2a6e50}
+.t-mkt{background:#16304a;border-color:#2a5b8a}
+.t-doo{background:#4a2f17;border-color:#8a5a2a}
+.t-pay{background:#4a3d14;border-color:#9a7d2a}
+.t-char{background:#42203a;border-color:#8a3a6a}
+.t-baby{background:#33234a;border-color:#6a4a9a}
+.t-down{background:#4a1f22;border-color:#8a2f34}
+.tok{display:inline-flex;width:19px;height:19px;border-radius:50%;color:#08111a;font-size:11px;font-weight:800;align-items:center;justify-content:center}
+.board-center{grid-row:2/7;grid-column:2/7;background:#0d1620;border:1px solid #22344a;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;text-align:center}
+.center-name{font-size:19px;font-weight:800}
+.center-career{font-size:13px;color:var(--dim);font-weight:400}
+.dice{display:flex;gap:8px}
+.dice .die{display:inline-flex;width:40px;height:40px;border-radius:9px;background:#f3f6f8;color:#1a1a1a;font-weight:800;font-size:22px;align-items:center;justify-content:center}
+.dice.empty{opacity:.4;font-size:30px}
+.rollrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.rollbtn{font-size:15px;padding:9px 18px}
+.fastbtn{background:linear-gradient(135deg,#2f6f4f,#3fae76,#7fe0ac);border:1px solid #9bf3c6;color:#06281a;font-weight:800;padding:10px 18px;font-size:16px;border-radius:10px;animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 1px rgba(155,243,198,.4),0 0 9px rgba(63,174,118,.5)}50%{box-shadow:0 0 0 2px rgba(155,243,198,.9),0 0 22px rgba(63,174,118,.95)}}
+.finrow{display:flex;gap:8px}
+.hint{font-size:12.5px;color:var(--dim)}
+.bigmsg{font-size:22px;font-weight:800;color:var(--gold)}
+
+/* fast track */
+.fttitle{font-size:12px;color:var(--dim);margin:14px 0 6px;letter-spacing:1px}
+.ftstrip{display:flex;gap:3px;overflow-x:auto;padding-bottom:6px}
+.ftcell{flex:0 0 66px;height:50px;border-radius:7px;border:1px solid #26394b;background:#182635;font-size:9.5px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:2px;padding:2px;overflow:hidden}
+.ftcell span:first-child{line-height:1.1}
+.ft-biz{background:#16382c;border-color:#2a6e50}
+.ft-dream{background:#42203a;border-color:#8a3a6a}
+.ft-cash{background:#4a3d14;border-color:#9a7d2a}
+.ft-char{background:#3a2a4a;border-color:#7a4a9a}
+.ft-risk{background:#4a1f22;border-color:#8a2f34}
+
+/* sidebar */
+.sidebar{display:flex;flex-direction:column;gap:8px}
+.pcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 11px}
+.pcard.on{border-color:var(--gold);box-shadow:0 0 0 1px rgba(240,195,90,.4)}
+.pcard.out{opacity:.45}
+.phead{display:flex;align-items:center;gap:6px;font-size:14px}
+.pcareer{color:var(--dim);font-size:12px;margin-left:auto}
+.tag{font-size:11px;background:#2b2240;border-radius:4px;padding:0 5px}
+.curtag{background:#4a3d14;color:var(--gold)}
+.pgrid{display:grid;grid-template-columns:auto 1fr;column-gap:10px;font-size:12.5px;margin-top:5px;row-gap:1px}
+.pgrid span{color:var(--dim)}
+.pgrid b{text-align:right;font-weight:600}
+.pqual{font-size:11.5px;color:var(--dim);margin-top:4px}
+.pqual.yes{color:var(--green);font-weight:700}
+.pft{font-size:11.5px;color:#c9b3ff;margin-top:4px}
+.pflag{display:inline-block;font-size:11px;background:#22344a;border-radius:4px;padding:0 5px;margin:4px 4px 0 0}
+.pdream{font-size:11.5px;color:#e8b0d0;margin-top:4px}
+
+/* log */
+.logbox{margin-top:14px;background:#0e1822;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.loghead{font-size:12px;color:var(--dim);padding:5px 10px;border-bottom:1px solid var(--line)}
+.logscroll{max-height:190px;overflow:auto;padding:6px 10px}
+.logline{font-size:12.5px;color:#b9c9d8;padding:1px 0;border-bottom:1px dashed #1c2b3a}
+
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(4,8,12,.72);display:flex;align-items:center;justify-content:center;z-index:60;padding:14px}
+.modal{background:#16212d;border:1px solid #2f4358;border-radius:16px;padding:20px 22px;max-width:600px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.modal h2{margin:0 0 8px;font-size:21px}
+.cardname{font-size:14px;color:var(--gold);font-weight:700;letter-spacing:.5px;margin-bottom:6px}
+.cardnums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.cardnums > div{background:#0f1a25;border:1px solid var(--line);border-radius:9px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center}
+.cardnums span{color:var(--dim);font-size:12.5px}
+.cardnums b{font-size:17px}
+.modalfoot{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.dealchoice{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.bigchoice{display:flex;flex-direction:column;gap:4px;padding:16px;border-radius:12px;text-align:left}
+.bigchoice b{font-size:17px}
+.bigchoice span{font-size:12px;color:var(--dim)}
+.bigchoice.small{background:#16382c;border-color:#2a6e50}
+.bigchoice.big{background:#2a2440;border-color:#5a4a8a}
+.dreamgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.dreambtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px}
+.dreambtn span{font-size:12px;color:var(--gold)}
+.loanrow{margin:12px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.loanrow input{width:120px}
+.quickrow{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.repayrow{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:8px 0;font-size:13.5px;flex-wrap:wrap}
+.repayrow span{flex:1;min-width:150px}
+.repayrow input{width:90px}
+.selllist{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.sellrow{display:block;background:#0f1a25;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13.5px}
+.warnline{color:var(--gold);font-size:13px}
+.rulelist{font-size:13.5px;line-height:1.8;padding-left:18px;margin:8px 0 14px}
+.winmodal{text-align:center}
+.trophy{font-size:54px}
+
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<!-- ==================== 数据 ==================== -->
+<script id="cf-data">
+window.CF_DATA = {"careers":[{"key":"律师","name":"律师","salary":7500,"savings":400,"perChild":380,"expenses":{"tax":1830,"home":1100,"education":390,"car":220,"creditCard":180,"extra":50,"other":1650},"debts":{"home":110000,"education":78000,"car":11000,"creditCard":6000,"extra":1000}},{"key":"经理","name":"经理","salary":4600,"savings":400,"perChild":240,"expenses":{"tax":910,"home":700,"education":60,"car":120,"creditCard":90,"extra":50,"other":1000},"debts":{"home":75000,"education":12000,"car":7000,"creditCard":4000,"extra":1000}},{"key":"机械师","name":"机械师","salary":2000,"savings":400,"perChild":110,"expenses":{"tax":360,"home":300,"education":0,"car":60,"creditCard":60,"extra":50,"other":450},"debts":{"home":30000,"education":0,"car":3000,"creditCard":2000,"extra":1000}},{"key":"秘书","name":"秘书","salary":2500,"savings":710,"perChild":140,"expenses":{"tax":460,"home":400,"education":0,"car":80,"creditCard":60,"extra":50,"other":570},"debts":{"home":40000,"education":0,"car":4000,"creditCard":2000,"extra":1000}},{"key":"小学教师","name":"小学教师","salary":3300,"savings":400,"perChild":180,"expenses":{"tax":630,"home":500,"education":60,"car":100,"creditCard":90,"extra":50,"other":760},"debts":{"home":50000,"education":12000,"car":5000,"creditCard":3000,"extra":1000}},{"key":"飞机驾驶员","name":"飞机驾驶员","salary":9500,"savings":400,"perChild":480,"expenses":{"tax":2350,"home":1330,"education":0,"car":300,"creditCard":660,"extra":50,"other":2210},"debts":{"home":13300,"education":0,"car":15000,"creditCard":22000,"extra":1000}},{"key":"卡车司机","name":"卡车司机","salary":2500,"savings":750,"perChild":140,"expenses":{"tax":460,"home":400,"education":0,"car":80,"creditCard":60,"extra":50,"other":570},"debts":{"home":40000,"education":0,"car":4000,"creditCard":2000,"extra":1000}},{"key":"门卫","name":"门卫","salary":1600,"savings":560,"perChild":70,"expenses":{"tax":280,"home":200,"education":0,"car":80,"creditCard":60,"extra":50,"other":300},"debts":{"home":20000,"education":0,"car":4000,"creditCard":2000,"extra":1000}},{"key":"工程师","name":"工程师","salary":4900,"savings":400,"perChild":250,"expenses":{"tax":1050,"home":750,"education":60,"car":140,"creditCard":120,"extra":50,"other":1090},"debts":{"home":75000,"education":12000,"car":7000,"creditCard":4000,"extra":1000}},{"key":"护士","name":"护士","salary":3100,"savings":480,"perChild":170,"expenses":{"tax":600,"home":400,"education":30,"car":100,"creditCard":90,"extra":50,"other":710},"debts":{"home":40000,"education":6000,"car":5000,"creditCard":3000,"extra":1000}},{"key":"警官","name":"警官","salary":3000,"savings":520,"perChild":160,"expenses":{"tax":580,"home":400,"education":0,"car":100,"creditCard":60,"extra":50,"other":690},"debts":{"home":40000,"education":0,"car":5000,"creditCard":2000,"extra":1000}},{"key":"医生","name":"医生","salary":13200,"savings":400,"perChild":640,"expenses":{"tax":3420,"home":1900,"education":750,"car":380,"creditCard":270,"extra":50,"other":2880},"debts":{"home":190000,"education":150000,"car":19000,"creditCard":9000,"extra":1000}}],"ratRace":[{"i":0,"type":"payday","label":"银行结算日"},{"i":1,"type":"opportunity","label":"机会"},{"i":2,"type":"market","label":"市场风云"},{"i":3,"type":"opportunity","label":"机会"},{"i":4,"type":"doodad","label":"额外支出"},{"i":5,"type":"opportunity","label":"机会"},{"i":6,"type":"charity","label":"慈善事业"},{"i":7,"type":"opportunity","label":"机会"},{"i":8,"type":"payday","label":"银行结算日"},{"i":9,"type":"opportunity","label":"机会"},{"i":10,"type":"market","label":"市场风云"},{"i":11,"type":"opportunity","label":"机会"},{"i":12,"type":"doodad","label":"额外支出"},{"i":13,"type":"opportunity","label":"机会"},{"i":14,"type":"baby","label":"生孩子"},{"i":15,"type":"opportunity","label":"机会"},{"i":16,"type":"payday","label":"银行结算日"},{"i":17,"type":"opportunity","label":"机会"},{"i":18,"type":"market","label":"市场风云"},{"i":19,"type":"opportunity","label":"机会"},{"i":20,"type":"doodad","label":"额外支出"},{"i":21,"type":"opportunity","label":"机会"},{"i":22,"type":"downsized","label":"失业"},{"i":23,"type":"opportunity","label":"机会"}],"fastTrack":[{"i":0,"type":"cashflow_day"},{"i":1,"type":"business","name":"汽车旅馆","cost":250000,"cf":25000},{"i":2,"type":"dream","dreamId":"d1"},{"i":3,"type":"business","name":"连锁洗衣店","cost":150000,"cf":12000},{"i":4,"type":"taxAudit","name":"税务审计"},{"i":5,"type":"dream","dreamId":"d3"},{"i":6,"type":"business","name":"高尔夫球场","cost":500000,"cf":50000},{"i":7,"type":"charity","name":"慈善事业"},{"i":8,"type":"dream","dreamId":"d2"},{"i":9,"type":"business","name":"科技公司","cost":300000,"cf":30000},{"i":10,"type":"cashflow_day"},{"i":11,"type":"dream","dreamId":"d4"},{"i":12,"type":"business","name":"购物中心","cost":750000,"cf":75000},{"i":13,"type":"lawsuit","name":"官司"},{"i":14,"type":"business","name":"连锁餐厅","cost":200000,"cf":20000},{"i":15,"type":"dream","dreamId":"d8"},{"i":16,"type":"business","name":"自动化工厂","cost":400000,"cf":40000},{"i":17,"type":"cashflow_day"},{"i":18,"type":"dream","dreamId":"d5"},{"i":19,"type":"business","name":"写字楼","cost":600000,"cf":60000},{"i":20,"type":"divorce","name":"离婚"},{"i":21,"type":"business","name":"电影公司","cost":350000,"cf":35000},{"i":22,"type":"dream","dreamId":"d6"},{"i":23,"type":"business","name":"连锁酒店","cost":800000,"cf":80000},{"i":24,"type":"cashflow_day"},{"i":25,"type":"dream","dreamId":"d7"},{"i":26,"type":"business","name":"软件公司","cost":250000,"cf":25000},{"i":27,"type":"business","name":"农场","cost":200000,"cf":20000},{"i":28,"type":"dream","dreamId":"d9"},{"i":29,"type":"charity","name":"慈善事业"},{"i":30,"type":"business","name":"航运公司","cost":900000,"cf":90000},{"i":31,"type":"dream","dreamId":"d3"},{"i":32,"type":"cashflow_day"},{"i":33,"type":"business","name":"生物科技公司","cost":450000,"cf":45000},{"i":34,"type":"taxAudit","name":"税务审计"},{"i":35,"type":"dream","dreamId":"d10"},{"i":36,"type":"business","name":"连锁超市","cost":300000,"cf":30000},{"i":37,"type":"business","name":"出版社","cost":180000,"cf":18000},{"i":38,"type":"dream","dreamId":"d11"},{"i":39,"type":"business","name":"能源公司","cost":700000,"cf":70000}],"dreams":[{"id":"d1","name":"环游世界","cost":100000},{"id":"d2","name":"豪华游艇","cost":250000},{"id":"d3","name":"私人海岛","cost":500000},{"id":"d4","name":"私人飞机","cost":1000000},{"id":"d5","name":"冠军赛马","cost":150000},{"id":"d6","name":"太空旅行","cost":1000000},{"id":"d7","name":"私人博物馆","cost":500000},{"id":"d8","name":"慈善基金会","cost":500000},{"id":"d9","name":"世界巡演","cost":200000},{"id":"d10","name":"买下一支球队","cost":1000000},{"id":"d11","name":"全球豪宅","cost":500000},{"id":"d12","name":"私人度假别墅","cost":300000}],"smallDeals":[{"id":"realEstateS1","type":"realEstate","name":"捡漏！2室1厅","cls":"2br","symbol":"2Br/1Ba","cost":35000,"down":2000,"mortgage":33000,"cf":220},{"id":"realEstateS12","type":"realEstate","name":"捡漏！2室1厅","cls":"2br","symbol":"2Br/1Ba","cost":45000,"down":2000,"mortgage":43000,"cf":250},{"id":"realEstateS6","type":"realEstate","name":"2室1厅公寓","cls":"2br","symbol":"2Br/1Ba","cost":40000,"down":5000,"mortgage":35000,"cf":220},{"id":"realEstateS4","type":"realEstate","name":"2室1厅公寓","cls":"2br","symbol":"2Br/1Ba","cost":55000,"down":5000,"mortgage":50000,"cf":160},{"id":"realEstateS3","type":"realEstate","name":"2室1厅公寓","cls":"2br","symbol":"2Br/1Ba","cost":40000,"down":4000,"mortgage":36000,"cf":140},{"id":"realEstateS5","type":"realEstate","name":"2室1厅公寓","cls":"2br","symbol":"2Br/1Ba","cost":40000,"down":1000,"mortgage":39000,"cf":0},{"id":"realEstateS11","type":"realEstate","name":"2室1厅住宅","cls":"2br","symbol":"2Br/1Ba","cost":50000,"down":4000,"mortgage":46000,"cf":200},{"id":"realEstateS7","type":"realEstate","name":"2室1厅住宅","cls":"2br","symbol":"2Br/1Ba","cost":50000,"down":2000,"mortgage":48000,"cf":200},{"id":"realEstateS10","type":"realEstate","name":"2室1厅住宅","cls":"2br","symbol":"2Br/1Ba","cost":65000,"down":5000,"mortgage":60000,"cf":160},{"id":"realEstateS8","type":"realEstate","name":"2室1厅住宅","cls":"2br","symbol":"2Br/1Ba","cost":50000,"down":3000,"mortgage":47000,"cf":100},{"id":"realEstateS9","type":"realEstate","name":"2室1厅住宅","cls":"2br","symbol":"2Br/1Ba","cost":30000,"down":1000,"mortgage":29000,"cf":0},{"id":"gro4us40","type":"stock","name":"GRO4US 共同基金","symbol":"GRO4US","price":40,"lo":20,"hi":30},{"id":"gro4us30","type":"stock","name":"GRO4US 共同基金","symbol":"GRO4US","price":30,"lo":20,"hi":30},{"id":"gro4us20","type":"stock","name":"GRO4US 共同基金","symbol":"GRO4US","price":20,"lo":20,"hi":30},{"id":"gro4us10","type":"stock","name":"GRO4US 共同基金","symbol":"GRO4US","price":10,"lo":20,"hi":30},{"id":"gro4us05","type":"stock","name":"GRO4US 共同基金","symbol":"GRO4US","price":5,"lo":20,"hi":30},{"id":"myt4u40","type":"stock","name":"MYT4U 电子公司","symbol":"MYT4U","price":40,"lo":10,"hi":30},{"id":"myt4u30","type":"stock","name":"MYT4U 电子公司","symbol":"MYT4U","price":30,"lo":10,"hi":30},{"id":"myt4u20","type":"stock","name":"MYT4U 电子公司","symbol":"MYT4U","price":10,"lo":10,"hi":30},{"id":"myt4u10","type":"stock","name":"MYT4U 电子公司","symbol":"MYT4U","price":10,"lo":10,"hi":30},{"id":"myt4u05","type":"stock","name":"MYT4U 电子公司","symbol":"MYT4U","price":5,"lo":10,"hi":30},{"id":"ok4u40","type":"stock","name":"OK4U 制药公司","symbol":"OK4U","price":40,"lo":5,"hi":30},{"id":"ok4u30","type":"stock","name":"OK4U 制药公司","symbol":"OK4U","price":30,"lo":5,"hi":30},{"id":"ok4u20","type":"stock","name":"OK4U 制药公司","symbol":"OK4U","price":20,"lo":5,"hi":30},{"id":"ok4u10","type":"stock","name":"OK4U 制药公司","symbol":"OK4U","price":10,"lo":5,"hi":40},{"id":"ok4u05","type":"stock","name":"OK4U 制药公司","symbol":"OK4U","price":5,"lo":5,"hi":30},{"id":"on2u40","type":"stock","name":"ON2U 娱乐公司","symbol":"ON2U","price":40,"lo":10,"hi":30},{"id":"on2u30","type":"stock","name":"ON2U 娱乐公司","symbol":"ON2U","price":30,"lo":10,"hi":30},{"id":"on2u20","type":"stock","name":"ON2U 娱乐公司","symbol":"ON2U","price":20,"lo":10,"hi":30},{"id":"on2u10","type":"stock","name":"ON2U 娱乐公司","symbol":"ON2U","price":10,"lo":10,"hi":30},{"id":"on2u05","type":"stock","name":"ON2U 娱乐公司","symbol":"ON2U","price":5,"lo":10,"hi":30},{"id":"gold1","type":"gold","name":"金币收藏家急售（5枚）","cost":1000,"count":5},{"id":"gold2","type":"gold","name":"朋友急用钱 · 10枚金币","cost":3000,"count":10}],"bigDeals":[{"id":"realEstateB1","type":"realEstate","name":"8户公寓楼","cls":"plex","symbol":"8-PLEX","cost":320000,"down":40000,"mortgage":280000,"cf":1700},{"id":"realEstateB5","type":"realEstate","name":"8户公寓楼","cls":"plex","symbol":"8-PLEX","cost":360000,"down":32000,"mortgage":328000,"cf":1800},{"id":"realEstateB32","type":"realEstate","name":"8户公寓楼","cls":"plex","symbol":"8-PLEX","cost":250000,"down":40000,"mortgage":210000,"cf":2000},{"id":"realEstateB8","type":"realEstate","name":"8户公寓楼","cls":"plex","symbol":"8-PLEX","cost":240000,"down":40000,"mortgage":200000,"cf":1800},{"id":"realEstateB2","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":350000,"down":20000,"mortgage":330000,"cf":1000},{"id":"realEstateB14","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":275000,"down":16000,"mortgage":259000,"cf":900},{"id":"realEstateB3","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":275000,"down":15000,"mortgage":260000,"cf":800},{"id":"realEstateB17","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":225000,"down":14000,"mortgage":211000,"cf":750},{"id":"realEstateB18","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":300000,"down":12000,"mortgage":288000,"cf":800},{"id":"realEstateB19","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":300000,"down":20000,"mortgage":280000,"cf":1000},{"id":"realEstateB29","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":270000,"down":15000,"mortgage":255000,"cf":800},{"id":"realEstateB31","type":"realEstate","name":"3室2厅住宅","cls":"3br","symbol":"3Br/2Ba","cost":325000,"down":18000,"mortgage":307000,"cf":900},{"id":"realEstateB4","type":"realEstate","name":"4户公寓楼","cls":"plex","symbol":"4-PLEX","cost":280000,"down":16000,"mortgage":264000,"cf":1000},{"id":"realEstateB9","type":"realEstate","name":"4户公寓楼","cls":"plex","symbol":"4-PLEX","cost":370000,"down":10000,"mortgage":360000,"cf":900},{"id":"realEstateB10","type":"realEstate","name":"4户公寓楼","cls":"plex","symbol":"4-PLEX","cost":290000,"down":15000,"mortgage":275000,"cf":800},{"id":"realEstateB23","type":"realEstate","name":"4户公寓楼","cls":"plex","symbol":"4-PLEX","cost":225000,"down":15000,"mortgage":210000,"cf":700},{"id":"realEstateB30","type":"realEstate","name":"4户公寓楼","cls":"plex","symbol":"4-PLEX","cost":300000,"down":20000,"mortgage":280000,"cf":1100},{"id":"realEstateB16","type":"realEstate","name":"4户公寓楼","cls":"plex","symbol":"4-PLEX","cost":340000,"down":32000,"mortgage":308000,"cf":1400},{"id":"realEstateB20","type":"realEstate","name":"24户公寓楼","cls":"plex","symbol":"24UNITS","cost":575000,"down":75000,"mortgage":500000,"cf":3600},{"id":"realEstateB27","type":"realEstate","name":"24户公寓楼","cls":"plex","symbol":"24UNITS","cost":550000,"down":50000,"mortgage":500000,"cf":2400},{"id":"realEstateB22","type":"realEstate","name":"12户公寓楼","cls":"plex","symbol":"12UNITS","cost":350000,"down":50000,"mortgage":300000,"cf":3000},{"id":"realEstateB24","type":"realEstate","name":"60户公寓楼","cls":"plex","symbol":"60UNITS","cost":1200000,"down":200000,"mortgage":1000000,"cf":11000},{"id":"realEstateB11","type":"realEstate","name":"披萨连锁店","cls":"PIZZA","symbol":"PIZZA","cost":500000,"down":100000,"mortgage":400000,"cf":5000},{"id":"realEstateB21","type":"realEstate","name":"洗车店","cls":"CarWash","symbol":"CarWash","cost":350000,"down":50000,"mortgage":300000,"cf":2500},{"id":"realEstateB12","type":"realEstate","name":"双拼别墅","cls":"plex","symbol":"DUPLEX","cost":260000,"down":12000,"mortgage":248000,"cf":600},{"id":"realEstateB15","type":"realEstate","name":"双拼别墅","cls":"plex","symbol":"DUPLEX","cost":245000,"down":12000,"mortgage":233000,"cf":800},{"id":"realEstateB25","type":"realEstate","name":"双拼别墅","cls":"plex","symbol":"DUPLEX","cost":170000,"down":18000,"mortgage":152000,"cf":900},{"id":"realEstateB28","type":"realEstate","name":"双拼别墅","cls":"plex","symbol":"DUPLEX","cost":260000,"down":10000,"mortgage":250000,"cf":1100},{"id":"realEstateB33","type":"realEstate","name":"双拼别墅","cls":"plex","symbol":"DUPLEX","cost":250000,"down":16000,"mortgage":234000,"cf":900},{"id":"realEstateB26","type":"business","name":"自动化企业 · 四工位洗车店","cls":"biz","symbol":"4-BAY,AUTO-WASH","cost":125000,"down":25000,"mortgage":100000,"cf":1800},{"id":"realEstateB38","type":"business","name":"自动化企业 · 复古街机厅","cls":"biz","symbol":"VINTAGE-ARCADE","cost":180000,"down":20000,"mortgage":160000,"cf":1600},{"id":"realEstateB13","type":"business","name":"自动化企业 · 自助洗衣店","cls":"biz","symbol":"LAUNDROMAT","cost":150000,"down":30000,"mortgage":120000,"cf":2500},{"id":"realEstateB34","type":"business","name":"有限合伙人 · 披萨连锁","cls":"biz","symbol":"PIZZA-CHAIN","cost":20000,"down":20000,"mortgage":0,"cf":1200},{"id":"realEstateB35","type":"business","name":"有限合伙人 · 三明治店","cls":"biz","symbol":"SANDWICH","cost":30000,"down":30000,"mortgage":0,"cf":1700},{"id":"realEstateB7","type":"business","name":"有限合伙人 · 汽车经销","cls":"biz","symbol":"AUTO-DEALER","cost":30000,"down":30000,"mortgage":0,"cf":1500},{"id":"realEstateB39","type":"business","name":"有限合伙人 · 诊所股权","cls":"biz","symbol":"EQUITY-PORTION,CLINIC","cost":25000,"down":25000,"mortgage":0,"cf":1300}],"market":[{"id":"marketDamage01","type":"damage","cost":2000,"name":"下水道破裂"},{"id":"marketDamage02","type":"damage","cost":1000,"name":"下水道破裂"},{"id":"marketDamage03","type":"damage","cost":500,"name":"房客损坏房屋"},{"id":"marketDamage04","type":"damage","cost":500,"name":"房客损坏房屋"},{"id":"marketDamage05","type":"damage","cost":1000,"name":"下水道破裂"},{"id":"marketLottery01","type":"goldOffer","price":500,"name":"金币买家"},{"id":"marketPlexBuyer01","type":"reOffer","cls":"PLEX","mode":"plus","value":1000,"name":"3室2厅买家"},{"id":"marketPlexBuyer02","type":"reOffer","cls":"PLEX","mode":"plus","value":5000,"name":"3室2厅买家"},{"id":"marketPlexBuyer03","type":"reOffer","cls":"PLEX","mode":"plus","value":10000,"name":"3室2厅买家"},{"id":"marketPlexBuyer04","type":"reOffer","cls":"PLEX","mode":"plus","value":15000,"name":"3室2厅买家"},{"id":"marketPlexBuyer05","type":"reOffer","cls":"PLEX","mode":"plus","value":20000,"name":"3室2厅买家"},{"id":"marketPlexBuyer06","type":"reOffer","cls":"PLEX","mode":"plus","value":30000,"name":"3室2厅买家"},{"id":"marketPlexBuyer07","type":"reOffer","cls":"PLEX","mode":"pct","value":5,"name":"3室2厅买家"},{"id":"marketPlexBuyer08","type":"reOffer","cls":"PLEX","mode":"pct","value":10,"name":"3室2厅买家"},{"id":"marketPlexBuyer09","type":"reOffer","cls":"PLEX","mode":"pct","value":15,"name":"3室2厅买家"},{"id":"marketPlexBuyer10","type":"reOffer","cls":"PLEX","mode":"pct","value":20,"name":"3室2厅买家"},{"id":"marketGoldSale01","type":"goldOffer","price":2000,"name":"金币买家"},{"id":"marketGoldSale02","type":"goldOffer","price":1000,"name":"金币买家"},{"id":"marketGoldSale03","type":"goldOffer","price":500,"name":"金币买家"},{"id":"marketGoldSale04","type":"goldOffer","price":1000,"name":"金币买家"},{"id":"marketPlexBuyer11","type":"reOffer","cls":"2br","mode":"pct","value":10,"name":"2室1厅买家"},{"id":"marketPlexBuyer12","type":"reOffer","cls":"2br","mode":"pct","value":15,"name":"2室1厅买家"},{"id":"marketPlexBuyer14","type":"reOffer","cls":"3br","mode":"plus","value":10000,"name":"3室2厅买家"},{"id":"marketPlexBuyer15","type":"reOffer","cls":"3br","mode":"plus","value":15000,"name":"3室2厅买家"},{"id":"marketPlexBuyer16","type":"reOffer","cls":"3br","mode":"plus","value":5000,"name":"3室2厅买家"},{"id":"marketPlexBuyer16","type":"reOffer","cls":"3br","mode":"plus","value":20000,"name":"3室2厅买家"}],"doodads":[{"id":"doodad1","name":"季票","cost":1500},{"id":"doodad2","name":"约会之夜：晚餐 + 音乐会 + 甜点","cost":500},{"id":"doodad5","name":"新的健身服","cost":300},{"id":"doodad6","name":"大屏电视","cost":2500},{"id":"doodad7","name":"高尔夫俱乐部会员","cost":2000},{"id":"doodad8","name":"孩子私教课","cost":500},{"id":"doodad9","name":"孩子的生日派对","cost":500},{"id":"doodad10","name":"钓鱼船","cost":5000},{"id":"doodad11","name":"酒乡之旅","cost":1000},{"id":"doodad12","name":"更换汽车空调","cost":700},{"id":"doodad13","name":"定制西装","cost":1000},{"id":"doodad14","name":"定制珠宝","cost":400},{"id":"doodad15","name":"家庭度假","cost":2500},{"id":"doodad16","name":"去赌场","cost":800},{"id":"doodad17","name":"新保龄球","cost":100},{"id":"doodad18","name":"汽车音响","cost":700},{"id":"doodad19","name":"新手表","cost":200},{"id":"doodad20","name":"次世代游戏机","cost":600},{"id":"doodad21","name":"看牙医","cost":700},{"id":"doodad22","name":"新高尔夫球杆","cost":800},{"id":"doodad23","name":"新躺椅","cost":500},{"id":"doodad24","name":"演唱会门票","cost":200},{"id":"doodad25","name":"最新款手机","cost":300},{"id":"doodad26","name":"厨房翻新","cost":7500},{"id":"doodad27","name":"高中同学会","cost":500},{"id":"doodad28","name":"粉刷房子","cost":600},{"id":"doodad29","name":"买本地画家的画","cost":800},{"id":"doodad30","name":"孩子要戴牙套","cost":4000},{"id":"doodad31","name":"给孩子的第一辆车","cost":5000},{"id":"doodad32","name":"卡布奇诺咖啡机","cost":300},{"id":"doodad33","name":"帮孩子办婚礼","cost":500},{"id":"doodad34","name":"新网球拍","cost":200},{"id":"doodad35","name":"新衣服","cost":1000},{"id":"doodad36","name":"新音响","cost":1500},{"id":"doodad37","name":"摩托艇","cost":3000},{"id":"doodad38","name":"新太阳镜","cost":200},{"id":"doodad39","name":"食品加工机","cost":200},{"id":"doodad40","name":"请朋友吃午饭","cost":200},{"id":"doodad41","name":"新轮胎","cost":600},{"id":"doodad42","name":"家庭健身房","cost":3000},{"id":"doodad43","name":"新电脑","cost":1800},{"id":"doodad44","name":"汽车轮毂","cost":2000}]};
+
+</script>
+
+<!-- ==================== 引擎（纯逻辑，可被 Node 测试） ==================== -->
+<script id="cf-engine">
+/* =====================================================================
+ * 《富爸爸现金流》网页版 · 游戏引擎（纯逻辑，不碰 DOM）
+ * 规则来源：用户提供的《富爸爸现金流》规则书照片（resources/rules/）
+ *   - 老鼠赛跑 24 格；快车道 40 格
+ *   - 非工资收入 > 总支出 → 可在任意一轮开始进入快车道
+ *   - 初始「现金流量日」收入 = 非工资收入 × 100（千位四舍五入）
+ *   - 目标 = 初始 + $50,000，或买下自己的梦想
+ * ===================================================================== */
+(function (root) {
+  'use strict';
+
+  var D = root.CF_DATA;
+
+  /* ---------- 小工具 ---------- */
+  function rnd(state) {
+    /* 线性同余，状态里带 seed，方便测试复现 */
+    state.rng = (Math.imul(state.rng, 1664525) + 1013904223) >>> 0;
+    return state.rng / 4294967296;
+  }
+  function shuffle(state, arr) {
+    var a = arr.slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(rnd(state) * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function fmt(n) {
+    n = Math.round(n || 0);
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function money(n) { return '$' + fmt(n); }
+
+  function log(state, text) {
+    state.log.push({ round: state.round, text: text });
+    if (state.log.length > 400) state.log.splice(0, state.log.length - 400);
+  }
+
+  /* ---------- 派生数值 ---------- */
+  function totalIncome(p) {
+    return p.salary + p.passive.interest + p.passive.dividend + p.passive.realEstate + p.passive.business;
+  }
+  function totalExpenses(p) {
+    var e = p.expenses;
+    return e.tax + e.home + e.education + e.car + e.creditCard + e.extra + e.other + e.child + e.bankLoan;
+  }
+  function monthlyCashflow(p) { return totalIncome(p) - totalExpenses(p); }
+  function passiveIncome(p) {
+    return p.passive.interest + p.passive.dividend + p.passive.realEstate + p.passive.business;
+  }
+  function isQualified(p) { return passiveIncome(p) > totalExpenses(p); }
+  function ftIncome(p) {
+    var sum = p.ftInitial;
+    for (var i = 0; i < p.ftBusinesses.length; i++) sum += p.ftBusinesses[i].cf;
+    return sum;
+  }
+
+  /* ---------- 新游戏 ---------- */
+  function newPlayer(state, spec, idx) {
+    var career = D.careers[state._careerOrder[idx]];
+    var p = {
+      id: idx,
+      name: spec.name || ('玩家' + (idx + 1)),
+      isBot: !!spec.isBot,
+      color: ['#e4585b', '#4f9de8', '#57c785', '#e8b04a', '#b07ce8', '#3fc4c9'][idx % 6],
+      career: career.name,
+      salary: career.salary,
+      cash: 0,
+      passive: { interest: 0, dividend: 0, realEstate: 0, business: 0 },
+      expenses: {
+        tax: career.expenses.tax, home: career.expenses.home, education: career.expenses.education,
+        car: career.expenses.car, creditCard: career.expenses.creditCard, extra: career.expenses.extra,
+        other: career.expenses.other, child: 0, bankLoan: 0,
+      },
+      perChild: career.perChild,
+      children: 0,
+      debts: {
+        home: career.debts.home, education: career.debts.education, car: career.debts.car,
+        creditCard: career.debts.creditCard, extra: career.debts.extra, bankLoan: 0,
+      },
+      assets: [],
+      pos: 23,               /* 站在“开始”箭头旁：第一步会走到 0 号（银行结算日） */
+      stage: 'rat-race',
+      ftPos: 39,
+      ftInitial: 0,
+      ftBusinesses: [],
+      skipTurns: 0,
+      charityTurns: 0,
+      ftCharity: false,
+      dream: null,
+      dreamBought: false,
+      out: false,
+      _nextAssetId: 1,
+    };
+    p.cash = monthlyCashflow(p) + career.savings;   /* 起始现金 = 月现金流 + 储蓄；储蓄即注销 */
+    return p;
+  }
+
+  function newGame(config) {
+    config = config || {};
+    var players = (config.players || [{ name: '你', isBot: false }]).slice(0, 6);
+    var seed = (config.seed === undefined) ? ((Date.now() >>> 0) % 1e9) : config.seed;
+    var state = {
+      seed: seed, rng: seed >>> 0 || 1,
+      players: [], cur: 0, round: 1,
+      phase: 'roll', pending: null,
+      decks: {}, discard: {},
+      log: [], winner: null, over: false, turnNo: 0,
+      _careerOrder: [],
+    };
+    /* 12 张职业卡洗牌后发给每位玩家 */
+    var order = shuffle(state, D.careers.map(function (_, i) { return i; }));
+    state._careerOrder = order;
+    for (var i = 0; i < players.length; i++) state.players.push(newPlayer(state, players[i], i));
+
+    state.decks = {
+      small: shuffle(state, D.smallDeals.map(function (c) { return c.id; })),
+      big: shuffle(state, D.bigDeals.map(function (c) { return c.id; })),
+      market: shuffle(state, D.market.map(function (c) { return c.id; })),
+      doodad: shuffle(state, D.doodads.map(function (c) { return c.id; })),
+    };
+    state.discard = { small: [], big: [], market: [], doodad: [] };
+    log(state, '游戏开始：' + state.players.map(function (p) { return p.name + '（' + p.career + '）'; }).join('、'));
+    return state;
+  }
+
+  function cardById(state, deck, id) {
+    var arr = deck === 'small' ? D.smallDeals : deck === 'big' ? D.bigDeals : deck === 'market' ? D.market : D.doodads;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return arr[i];
+    return null;
+  }
+  function drawCard(state, deck) {
+    if (!state.decks[deck].length) {
+      state.decks[deck] = shuffle(state, state.discard[deck]);
+      state.discard[deck] = [];
+    }
+    var id = state.decks[deck].pop();
+    state.discard[deck].push(id);
+    return cardById(state, deck, id);
+  }
+
+  /* ---------- 回合 ---------- */
+  function beginTurn(state) {
+    state.pending = null;
+    state.turnNo++;
+    var p = state.players[state.cur];
+    if (p.out) { advance(state); return; }
+    if (p.skipTurns > 0) {
+      p.skipTurns--;
+      log(state, p.name + ' 停赛一轮（还剩 ' + p.skipTurns + ' 轮）');
+      advance(state);
+      return;
+    }
+    state.phase = 'roll';
+    log(state, '—— 第 ' + state.round + ' 轮 · ' + p.name + ' 的回合 ——');
+  }
+
+  function checkGameEnd(state) {
+    if (state.over) return true;
+    var alive = [];
+    for (var i = 0; i < state.players.length; i++) if (!state.players[i].out) alive.push(state.players[i]);
+    if (alive.length === 0) {
+      state.over = true; state.winner = null; state.phase = 'over';
+      log(state, '所有玩家都已出局 —— 游戏结束');
+      return true;
+    }
+    if (alive.length === 1) {
+      state.over = true; state.winner = alive[0].id; state.phase = 'over';
+      log(state, '🏆 ' + alive[0].name + ' 是最后留在场上的玩家 —— 获胜！');
+      return true;
+    }
+    return false;
+  }
+
+  function advance(state) {
+    if (checkGameEnd(state)) return;
+    state.cur = (state.cur + 1) % state.players.length;
+    if (state.cur === 0) state.round++;
+    beginTurn(state);
+  }
+
+  function endTurn(state) {
+    if (state.phase !== 'end') return;
+    advance(state);
+  }
+
+  /* ---------- 掷骰子 / 移动 ---------- */
+  function diceChoices(state) {
+    var p = state.players[state.cur];
+    if (state.phase !== 'roll') return [];
+    if (p.stage === 'fast-track') return p.ftCharity ? [1, 2, 3] : [2];
+    return p.charityTurns > 0 ? [1, 2] : [1];
+  }
+
+  function rollDice(state, count) {
+    if (state.phase !== 'roll') return null;
+    var p = state.players[state.cur];
+    var allowed = diceChoices(state);
+    if (!count) count = allowed[allowed.length - 1];
+    if (allowed.indexOf(count) < 0) return null;
+    var dice = [];
+    for (var i = 0; i < count; i++) dice.push(1 + Math.floor(rnd(state) * 6));
+    var sum = dice.reduce(function (a, b) { return a + b; }, 0);
+    state.dice = dice;
+    state.phase = 'moving';
+    if (p.stage === 'fast-track') {
+      for (var k = 0; k < sum; k++) {
+        p.ftPos = (p.ftPos + 1) % D.fastTrack.length;
+        if (D.fastTrack[p.ftPos].type === 'cashflow_day') {
+          p.cash += ftIncome(p);
+          log(state, p.name + ' 经过「月现金流量日」，领取 ' + money(ftIncome(p)));
+        }
+      }
+      log(state, p.name + ' 掷出 ' + dice.join(' + ') + ' = ' + sum + '，走到快车道第 ' + (p.ftPos + 1) + ' 格：' + fastTrackLabel(p.ftPos));
+      resolveFastTrackLanding(state, p);
+    } else {
+      for (var k2 = 0; k2 < sum; k2++) {
+        p.pos = (p.pos + 1) % D.ratRace.length;
+        if (D.ratRace[p.pos].type === 'payday') {
+          var cf = monthlyCashflow(p);
+          p.cash += cf;
+          log(state, p.name + ' 经过「银行结算日」，' + (cf >= 0 ? '领取 ' : '支付 ') + money(Math.abs(cf)));
+          if (p.cash < 0) { doBankruptcy(state, p); break; }
+        }
+      }
+      if (state.phase !== 'end' && !p.out) {
+        log(state, p.name + ' 掷出 ' + dice.join(' + ') + ' = ' + sum + '，走到第 ' + (p.pos + 1) + ' 格：' + D.ratRace[p.pos].label);
+        resolveRatRaceLanding(state, p);
+      }
+    }
+    return dice;
+  }
+
+  function fastTrackLabel(i) {
+    var s = D.fastTrack[i];
+    if (s.type === 'business') return '企业投资 · ' + s.name + '（' + money(s.cost) + '）';
+    if (s.type === 'dream') {
+      var d = null;
+      for (var j = 0; j < D.dreams.length; j++) if (D.dreams[j].id === s.dreamId) d = D.dreams[j];
+      return '梦想 · ' + (d ? d.name : '');
+    }
+    if (s.type === 'cashflow_day') return '月现金流量日';
+    if (s.type === 'charity') return '慈善事业';
+    if (s.type === 'taxAudit') return '税务审计';
+    if (s.type === 'divorce') return '离婚';
+    if (s.type === 'lawsuit') return '官司';
+    return s.type;
+  }
+
+  /* ---------- 老鼠赛跑：落点 ---------- */
+  function resolveRatRaceLanding(state, p) {
+    var space = D.ratRace[p.pos];
+    switch (space.type) {
+      case 'payday':
+        state.phase = 'end';
+        break;
+      case 'opportunity':
+        state.phase = 'dealChoice';
+        state.pending = { type: 'dealChoice' };
+        break;
+      case 'market':
+        var mc = drawCard(state, 'market');
+        state.pending = { type: 'market', card: mc };
+        state.phase = 'market';
+        break;
+      case 'doodad':
+        var dc = drawCard(state, 'doodad');
+        state.pending = { type: 'doodad', card: dc };
+        state.phase = 'doodad';
+        break;
+      case 'charity':
+        state.pending = { type: 'charity', amount: Math.round(totalIncome(p) * 0.1) };
+        state.phase = 'charity';
+        break;
+      case 'baby':
+        if (p.children < 3) {
+          p.children++;
+          p.expenses.child += p.perChild;
+          log(state, p.name + ' 生了一个孩子（第 ' + p.children + ' 个），每月支出 +' + money(p.perChild));
+        } else {
+          log(state, p.name + ' 已经有 3 个孩子，不再增加');
+        }
+        state.phase = 'end';
+        break;
+      case 'downsized':
+        var pay = totalExpenses(p);
+        payFromCash(state, p, pay);
+        p.skipTurns = 2;
+        p.charityTurns = 0;
+        log(state, p.name + ' 失业！支付总支出 ' + money(pay) + '，停赛 2 轮');
+        state.phase = 'end';
+        break;
+      default:
+        state.phase = 'end';
+    }
+  }
+
+  /* 付钱：现金不够就自动向银行借（千元为单位） */
+  function payFromCash(state, p, amount) {
+    if (amount <= 0) return;
+    if (p.cash < amount) {
+      var need = amount - p.cash;
+      var loan = Math.ceil(need / 1000) * 1000;
+      p.cash += loan;
+      p.debts.bankLoan += loan;
+      p.expenses.bankLoan += Math.round(loan * 0.1);
+      log(state, p.name + ' 向银行借入 ' + money(loan) + '（月息 10% → 每月利息 +' + money(Math.round(loan * 0.1)) + '）');
+    }
+    p.cash -= amount;
+  }
+
+  /* ---------- 机会：选择小生意 / 大买卖 → 抽卡 ---------- */
+  function chooseDeal(state, deck) {
+    if (state.phase !== 'dealChoice' || (deck !== 'small' && deck !== 'big')) return null;
+    var card = drawCard(state, deck);
+    state.pending = { type: 'deal', deck: deck, card: card };
+    state.phase = 'deal';
+    return card;
+  }
+
+  function canAffordDeal(p, card) {
+    if (card.type === 'stock') return p.cash >= card.price;
+    if (card.type === 'gold') return p.cash >= card.cost;
+    return true;   /* 房地产/企业：不够可以先借 */
+  }
+
+  function resolveDeal(state, opt) {
+    if (state.phase !== 'deal') return;
+    opt = opt || {};
+    var p = state.players[state.cur];
+    var card = state.pending.card;
+    if (opt.buy) {
+      if (card.type === 'realEstate' || card.type === 'business') {
+        var down = card.down;
+        if (p.cash < down) {
+          var need = down - p.cash;
+          var loan = Math.ceil(need / 1000) * 1000;
+          p.cash += loan; p.debts.bankLoan += loan; p.expenses.bankLoan += Math.round(loan * 0.1);
+          log(state, p.name + ' 为付首付向银行借入 ' + money(loan) + '（月息 10%）');
+        }
+        p.cash -= down;
+        p.assets.push({ id: p._nextAssetId++, kind: card.type, name: card.name, symbol: card.symbol || '',
+          cls: card.cls || '', cost: card.cost, down: down, mortgage: card.mortgage || 0, cf: card.cf || 0,
+          shares: 0, price: 0 });
+        if (card.type === 'realEstate') p.passive.realEstate += card.cf;
+        else p.passive.business += card.cf;
+        log(state, p.name + ' 买下「' + card.name + '」：首付 ' + money(down) + '，月现金流 +' + money(card.cf));
+      } else if (card.type === 'stock') {
+        var shares = Math.max(0, Math.floor(opt.shares || 0));
+        if (shares <= 0) { state.phase = 'end'; return; }
+        var cost = shares * card.price;
+        if (cost > p.cash) { state.phase = 'end'; return; }
+        p.cash -= cost;
+        p.assets.push({ id: p._nextAssetId++, kind: 'stock', name: card.name, symbol: card.symbol,
+          shares: shares, price: card.price, cost: cost, cf: 0 });
+        log(state, p.name + ' 买入 ' + shares + ' 股「' + card.name + '」@' + money(card.price) + '，共 ' + money(cost));
+      } else if (card.type === 'gold') {
+        p.cash -= card.cost;
+        p.assets.push({ id: p._nextAssetId++, kind: 'gold', name: card.name, count: card.count,
+          cost: card.cost, cf: 0 });
+        log(state, p.name + ' 买下 ' + card.count + ' 枚金币，花费 ' + money(card.cost));
+      }
+      if (p.stage === 'rat-race' && isQualified(p)) {
+        log(state, p.name + ' 的非工资收入已超过总支出 —— 可在任意一轮开始时进入快车道');
+      }
+    } else {
+      log(state, p.name + ' 放弃了这个机会');
+    }
+    state.pending = null;
+    state.phase = 'end';
+  }
+
+  /* ---------- 市场风云 ---------- */
+  function marketPrice(card, asset) {
+    if (card.type === 'reOffer') {
+      return card.mode === 'plus' ? asset.cost + card.value : Math.round(asset.cost * (1 + card.value / 100));
+    }
+    if (card.type === 'goldOffer') return card.price * (asset.count || 0);
+    return 0;
+  }
+  function marketMatches(card, asset) {
+    if (card.type === 'reOffer') return asset.kind === 'realEstate' && asset.cls === card.cls;
+    if (card.type === 'goldOffer') return asset.kind === 'gold';
+    return false;
+  }
+  function marketEligible(state, card) {
+    var p = state.players[state.cur];
+    var out = [];
+    for (var i = 0; i < p.assets.length; i++) if (marketMatches(card, p.assets[i])) out.push(p.assets[i]);
+    return out;
+  }
+  function resolveMarket(state, opt) {
+    if (state.phase !== 'market') return;
+    opt = opt || {};
+    var p = state.players[state.cur];
+    var card = state.pending.card;
+    if (card.type === 'damage') {
+      payFromCash(state, p, card.cost);
+      log(state, p.name + ' 支付「' + card.name + '」维修费 ' + money(card.cost));
+    } else if (opt.sellIds && opt.sellIds.length) {
+      for (var i = 0; i < opt.sellIds.length; i++) {
+        var a = null;
+        for (var j = 0; j < p.assets.length; j++) if (p.assets[j].id === opt.sellIds[i]) a = p.assets[j];
+        if (!a || !marketMatches(card, a)) continue;
+        var price = marketPrice(card, a);
+        if (a.kind === 'realEstate' || a.kind === 'business') {
+          p.cash += price - (a.mortgage || 0);
+          if (a.kind === 'realEstate') p.passive.realEstate -= a.cf;
+          else p.passive.business -= a.cf;
+          log(state, p.name + ' 卖掉「' + a.name + '」：成交 ' + money(price) + '，还清抵押 ' + money(a.mortgage || 0));
+        } else {
+          p.cash += price;
+          log(state, p.name + ' 卖掉「' + a.name + '」，得到 ' + money(price));
+        }
+        p.assets.splice(p.assets.indexOf(a), 1);
+      }
+    }
+    state.pending = null;
+    state.phase = 'end';
+  }
+
+  /* ---------- 慈善 / 额外支出 ---------- */
+  function resolveCharity(state, accept) {
+    if (state.phase !== 'charity') return;
+    var p = state.players[state.cur];
+    if (accept) {
+      var amt = Math.round(totalIncome(p) * 0.1);
+      p.cash -= amt;
+      p.charityTurns = 3;
+      log(state, p.name + ' 捐款 ' + money(amt) + '（总收入的 10%），接下来 3 轮可掷 2 粒骰子');
+    }
+    state.pending = null;
+    state.phase = 'end';
+  }
+  function resolveDoodad(state) {
+    if (state.phase !== 'doodad') return;
+    var p = state.players[state.cur];
+    var card = state.pending.card;
+    payFromCash(state, p, card.cost);
+    log(state, p.name + ' 额外支出「' + card.name + '」：' + money(card.cost));
+    state.pending = null;
+    state.phase = 'end';
+  }
+
+  /* ---------- 银行贷款 ---------- */
+  function takeLoan(state, amount) {
+    var p = state.players[state.cur];
+    amount = Math.floor(amount / 1000) * 1000;
+    if (amount <= 0) return false;
+    p.cash += amount;
+    p.debts.bankLoan += amount;
+    p.expenses.bankLoan += Math.round(amount * 0.1);
+    log(state, p.name + ' 向银行借入 ' + money(amount) + '：每月利息 +' + money(Math.round(amount * 0.1)));
+    return true;
+  }
+  function repayLoan(state, amount) {
+    var p = state.players[state.cur];
+    amount = Math.floor(amount / 1000) * 1000;
+    if (amount <= 0 || amount > p.debts.bankLoan || p.cash < amount) return false;
+    p.cash -= amount;
+    p.debts.bankLoan -= amount;
+    p.expenses.bankLoan -= Math.round(amount * 0.1);
+    log(state, p.name + ' 偿还银行贷款 ' + money(amount));
+    return true;
+  }
+  var NONBANK = { home: 'home', education: 'education', car: 'car', creditCard: 'creditCard', extra: 'extra' };
+  function repayDebt(state, key) {
+    var p = state.players[state.cur];
+    if (!NONBANK[key]) return false;
+    var debt = p.debts[key];
+    if (!debt || p.cash < debt) return false;
+    p.cash -= debt;
+    p.debts[key] = 0;
+    p.expenses[key] = 0;
+    log(state, p.name + ' 一次性还清「' + ({ home: '住房抵押贷款', education: '教育贷款', car: '购车贷款', creditCard: '信用卡', extra: '额外负债' })[key] + '」' + money(debt));
+    return true;
+  }
+
+  /* ---------- 破产 ---------- */
+  function doBankruptcy(state, p) {
+    log(state, '💥 ' + p.name + ' 现金不足支付到期款项 —— 破产！');
+    var proceeds = 0;
+    for (var i = 0; i < p.assets.length; i++) {
+      var a = p.assets[i];
+      proceeds += Math.round((a.down || a.cost || 0) / 2);
+    }
+    p.assets = [];
+    p.passive = { interest: 0, dividend: 0, realEstate: 0, business: 0 };
+    p.cash += proceeds;
+    log(state, '以首期付款的一半出售全部资产，得到 ' + money(proceeds));
+    p.skipTurns = 3;
+    p.charityTurns = 0;
+    if (p.cash < 0) p.cash = 0;
+    if (!isQualified(p) && monthlyCashflow(p) < 0) {
+      /* 卖光资产仍然月现金流为负 → 购车、信用卡、额外负债及其支出减半 */
+      ['car', 'creditCard', 'extra'].forEach(function (k) {
+        p.debts[k] = Math.round(p.debts[k] / 2);
+        p.expenses[k] = Math.round(p.expenses[k] / 2);
+      });
+      log(state, '购车贷款、信用卡、额外负债及其支出减半');
+    }
+    if (monthlyCashflow(p) < 0) {
+      p.out = true;
+      log(state, p.name + ' 月现金流仍为负 → 出局');
+    } else {
+      log(state, p.name + ' 停赛 3 轮');
+    }
+    state.phase = 'end';
+    checkGameEnd(state);
+  }
+
+  /* ---------- 进入快车道 ---------- */
+  function enterFastTrack(state) {
+    var p = state.players[state.cur];
+    if (state.phase !== 'roll' || p.stage !== 'rat-race' || !isQualified(p)) return false;
+    p.stage = 'fast-track';
+    p.ftInitial = Math.round(passiveIncome(p) * 100 / 1000) * 1000;
+    p.ftBusinesses = [];
+    p.ftPos = 39;
+    p.ftCharity = false;
+    p.skipTurns = 0;
+    log(state, '🎉 ' + p.name + ' 非工资收入 ' + money(passiveIncome(p)) + ' > 总支出 ' + money(totalExpenses(p)) +
+      ' —— 进入快车道！初始「现金流量日」收入 = ' + money(p.ftInitial) + '（非工资收入 × 100，千位四舍五入）');
+    return true;
+  }
+
+  function resolveFastTrackLanding(state, p) {
+    var s = D.fastTrack[p.ftPos];
+    switch (s.type) {
+      case 'cashflow_day':
+        state.phase = 'end';
+        break;
+      case 'business':
+        state.pending = { type: 'ftBusiness', space: s, idx: p.ftPos };
+        state.phase = 'ftBusiness';
+        break;
+      case 'dream': {
+        var d = null;
+        for (var i = 0; i < D.dreams.length; i++) if (D.dreams[i].id === s.dreamId) d = D.dreams[i];
+        state.pending = { type: 'ftDream', dream: d };
+        state.phase = 'ftDream';
+        break;
+      }
+      case 'charity':
+        state.pending = { type: 'ftCharity' };
+        state.phase = 'ftCharity';
+        break;
+      case 'taxAudit':
+        p.cash = Math.floor(p.cash / 2);
+        log(state, p.name + ' 税务审计：支付一半现金');
+        state.phase = 'end';
+        break;
+      case 'lawsuit':
+        p.cash = Math.floor(p.cash / 2);
+        log(state, p.name + ' 官司：支付一半现金');
+        state.phase = 'end';
+        break;
+      case 'divorce':
+        p.cash = 0;
+        log(state, p.name + ' 离婚：失去全部现金');
+        state.phase = 'end';
+        break;
+      default:
+        state.phase = 'end';
+    }
+  }
+
+  function resolveFtBusiness(state, buy) {
+    if (state.phase !== 'ftBusiness') return;
+    var p = state.players[state.cur];
+    var s = state.pending.space;
+    if (buy) {
+      if (p.cash < s.cost) { state.pending = null; state.phase = 'end'; return; }
+      p.cash -= s.cost;
+      p.ftBusinesses.push({ name: s.name, cost: s.cost, cf: s.cf });
+      log(state, p.name + ' 买下快车道企业「' + s.name + '」：' + money(s.cost) + '，月现金流 +' + money(s.cf));
+      checkWin(state, p);
+    }
+    state.pending = null;
+    state.phase = state.over ? 'over' : 'end';
+  }
+
+  function resolveFtDream(state, buy) {
+    if (state.phase !== 'ftDream') return;
+    var p = state.players[state.cur];
+    var d = state.pending.dream;
+    if (buy && p.cash >= d.cost) {
+      p.cash -= d.cost;
+      p.dreamBought = true;
+      log(state, '🏆 ' + p.name + ' 买下了自己的梦想「' + d.name + '」！');
+      state.winner = p.id;
+      state.over = true;
+      state.phase = 'over';
+      state.pending = null;
+      return;
+    }
+    state.pending = null;
+    state.phase = 'end';
+  }
+
+  function resolveFtCharity(state, accept) {
+    if (state.phase !== 'ftCharity') return;
+    var p = state.players[state.cur];
+    if (accept) {
+      p.ftCharity = true;
+      log(state, p.name + ' 选择慈善事业：之后每一轮可掷 1 / 2 / 3 粒骰子');
+    }
+    state.pending = null;
+    state.phase = 'end';
+  }
+
+  function checkWin(state, p) {
+    if (p.stage !== 'fast-track') return false;
+    if (p.dreamBought) { state.winner = p.id; state.over = true; state.phase = 'over'; return true; }
+    if (ftIncome(p) - p.ftInitial >= 50000) {
+      state.winner = p.id;
+      state.over = true;
+      state.phase = 'over';
+      log(state, '🏆 ' + p.name + ' 的「现金流量日」收入达到 ' + money(ftIncome(p)) + '（比初始多 ' + money(ftIncome(p) - p.ftInitial) + '）—— 获胜！');
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 机器人 ---------- */
+  function botAct(state) {
+    if (state.winner !== null) return false;
+    var p = state.players[state.cur];
+    if (!p.isBot || state.phase === 'over') return false;
+
+    switch (state.phase) {
+      case 'roll': {
+        if (p.stage === 'rat-race' && isQualified(p)) { enterFastTrack(state); return true; }
+        var opts = diceChoices(state);
+        rollDice(state, opts[opts.length - 1]);
+        return true;
+      }
+      case 'dealChoice': {
+        var useBig = p.cash >= 6000;
+        chooseDeal(state, useBig ? 'big' : 'small');
+        return true;
+      }
+      case 'deal': {
+        var c = state.pending.card;
+        if (c.type === 'stock') {
+          var cheap = c.price <= (c.lo + c.hi) / 2;
+          var canBuy = cheap && p.cash >= c.price;
+          var shares = canBuy ? Math.floor(p.cash / c.price / 2) : 0;
+          if (shares > 0) resolveDeal(state, { buy: true, shares: shares });
+          else resolveDeal(state, { buy: false });
+          return true;
+        }
+        if (c.type === 'gold') {
+          var per = c.cost / (c.count || 1);
+          if (per <= 600 && p.cash >= c.cost) resolveDeal(state, { buy: true });
+          else resolveDeal(state, { buy: false });
+          return true;
+        }
+        /* 房地产 / 企业：年化回报 ≥ 25% 且买得起（不够可借）就买 */
+        var roi = c.down > 0 ? (c.cf * 12) / c.down : 0;
+        var affordable = c.down <= p.cash || (roi >= 0.5 && c.cf >= Math.round((c.down - p.cash) * 0.1));
+        if (c.cf > 0 && roi >= 0.25 && affordable) resolveDeal(state, { buy: true });
+        else resolveDeal(state, { buy: false });
+        return true;
+      }
+      case 'market': {
+        var mc = state.pending.card;
+        if (mc.type === 'damage') { resolveMarket(state, {}); return true; }
+        var eligible = marketEligible(state, mc);
+        var sells = [];
+        for (var i = 0; i < eligible.length; i++) {
+          var a = eligible[i];
+          var price = marketPrice(mc, a);
+          if (a.kind === 'gold') {
+            var perCoin = mc.price;
+            if (perCoin >= Math.round((a.cost || 0) / (a.count || 1))) sells.push(a.id);
+          } else if (price > (a.cost || 0) && (price - (a.mortgage || 0)) > 0) {
+            sells.push(a.id);
+          }
+        }
+        resolveMarket(state, { sellIds: sells });
+        return true;
+      }
+      case 'charity': {
+        var amt = state.pending.amount;
+        resolveCharity(state, monthlyCashflow(p) > 0 && p.cash > amt * 3);
+        return true;
+      }
+      case 'doodad': resolveDoodad(state); return true;
+      case 'ftBusiness': {
+        var s = state.pending.space;
+        resolveFtBusiness(state, p.cash >= s.cost && s.cf > 0);
+        return true;
+      }
+      case 'ftDream': {
+        var d = state.pending.dream;
+        resolveFtDream(state, p.cash >= d.cost);
+        return true;
+      }
+      case 'ftCharity': resolveFtCharity(state, p.cash > 0); return true;
+      case 'end': endTurn(state); return true;
+      default: return false;
+    }
+  }
+
+  var API = {
+    newGame: newGame, beginTurn: beginTurn, endTurn: endTurn, advance: advance,
+    rollDice: rollDice, diceChoices: diceChoices,
+    chooseDeal: chooseDeal, resolveDeal: resolveDeal, canAffordDeal: canAffordDeal,
+    resolveMarket: resolveMarket, marketEligible: marketEligible, marketPrice: marketPrice, marketMatches: marketMatches,
+    resolveCharity: resolveCharity, resolveDoodad: resolveDoodad,
+    takeLoan: takeLoan, repayLoan: repayLoan, repayDebt: repayDebt,
+    enterFastTrack: enterFastTrack, resolveFtBusiness: resolveFtBusiness, resolveFtDream: resolveFtDream,
+    resolveFtCharity: resolveFtCharity, fastTrackLabel: fastTrackLabel,
+    totalIncome: totalIncome, totalExpenses: totalExpenses, monthlyCashflow: monthlyCashflow,
+    passiveIncome: passiveIncome, isQualified: isQualified, ftIncome: ftIncome,
+    botAct: botAct, cardById: cardById, checkWin: checkWin,
+    fmt: fmt, money: money,
+  };
+
+  root.CFGame = API;
+  if (typeof module !== 'undefined' && module && module.exports) module.exports = API;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+
+<!-- ==================== UI ==================== -->
+<script id="cf-ui">
+/* =====================================================================
+ * 《富爸爸现金流》网页版 · UI 层
+ * ===================================================================== */
+(function () {
+  'use strict';
+  var D = window.CF_DATA, G = window.CFGame;
+  var app = document.getElementById('app');
+  var state = null;
+  var setup = { players: [{ name: '你', isBot: false }] };
+  var botTimer = null;
+  var dreamPick = -1;
+  var modal = null;
+  var BOT_DELAY = (function () {
+    try { if (window.__CF_SPEED) return +window.__CF_SPEED; var m = /[?&]speed=(\d+)/.exec(location.search); return m ? +m[1] : 420; } catch (e) { return 420; }
+  })();          /* null | {kind:'loan'|'repay'|'rules'|'dream'} */
+
+  var COLORS = ['#e4585b', '#4f9de8', '#57c785', '#e8b04a', '#b07ce8', '#3fc4c9'];
+  var TYPE_CLASS = { opportunity: 't-opp', market: 't-mkt', doodad: 't-doo', payday: 't-pay',
+    charity: 't-char', baby: 't-baby', downsized: 't-down' };
+
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function cur() { return state.players[state.cur]; }
+  function isHumanTurn() { return state && !state.over && !cur().isBot; }
+
+  /* ------------------------------------------------------------------ */
+  /* 设置界面                                                            */
+  /* ------------------------------------------------------------------ */
+  function renderSetup() {
+    var rows = setup.players.map(function (p, i) {
+      return '<div class="prow">' +
+        '<span class="pdot" style="background:' + COLORS[i] + '"></span>' +
+        '<input class="pname" data-pname="' + i + '" value="' + esc(p.name) + '" maxlength="12" placeholder="玩家名字">' +
+        '<button class="toggle' + (p.isBot ? ' bot' : '') + '" data-act="toggle" data-i="' + i + '">' +
+          (p.isBot ? '🤖 机器人' : '🧑 人类') + '</button>' +
+        (setup.players.length > 1 ? '<button class="ghost" data-act="remove" data-i="' + i + '">✕</button>' : '') +
+        '</div>';
+    }).join('');
+
+    app.innerHTML =
+      '<div class="setup">' +
+        '<div class="logo">💵</div>' +
+        '<h1>富爸爸 · 现金流</h1>' +
+        '<p class="sub">《富爸爸现金流》桌游网页版 · 1–6 人 · 可加机器人</p>' +
+        '<div class="setup-card">' +
+          '<div class="setup-title">玩家（最多 6 位）</div>' +
+          rows +
+          '<div class="setup-actions">' +
+            '<button class="ghost" data-act="add"' + (setup.players.length >= 6 ? ' disabled' : '') + '>＋ 添加玩家</button>' +
+          '</div>' +
+          '<button class="start" data-act="start">开始游戏 ▶</button>' +
+        '</div>' +
+        '<div class="setup-rules">' +
+          '<b>怎么赢：</b>在「老鼠赛跑」里买资产，让<b>非工资收入 &gt; 总支出</b>，就能进入「快车道」；' +
+          '在快车道买下自己的梦想，或让「现金流量日」收入比初始多 <b>$50,000</b>，就获胜。<br>' +
+          '<span class="dim">每人抽一张职业卡，起始现金 = 月现金流 + 储蓄。</span>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 游戏界面                                                            */
+  /* ------------------------------------------------------------------ */
+  function ringPos(i) {
+    /* 7×7 外圈：从左上角顺时针 24 格 */
+    if (i <= 6) return [1, i + 1];
+    if (i <= 12) return [i - 5, 7];
+    if (i <= 18) return [7, 19 - i];
+    return [24 - i, 1];
+  }
+
+  function tokensAt(pos) {
+    var out = [];
+    state.players.forEach(function (p) {
+      if (p.stage === 'rat-race' && p.pos === pos) {
+        out.push('<span class="tok" style="background:' + p.color + '" title="' + esc(p.name) + '">' +
+          esc(p.name.slice(0, 1)) + '</span>');
+      }
+    });
+    return out.join('');
+  }
+
+  function renderBoard() {
+    var cells = '';
+    D.ratRace.forEach(function (s, i) {
+      var pos = ringPos(i);
+      var cls = TYPE_CLASS[s.type] || '';
+      cells += '<div class="cell ' + cls + '" style="grid-row:' + pos[0] + ';grid-column:' + pos[1] + '">' +
+        '<span class="cl">' + esc(s.label) + '</span>' +
+        '<span class="ct">' + tokensAt(i) + '</span>' +
+        '</div>';
+    });
+    return '<div class="board">' + cells + '<div class="board-center" id="boardCenter">' + centerHtml() + '</div></div>';
+  }
+
+  function diceHtml() {
+    if (!state.dice) return '<div class="dice empty">🎲</div>';
+    return '<div class="dice">' + state.dice.map(function (d) {
+      return '<span class="die">' + d + '</span>';
+    }).join('') + '</div>';
+  }
+
+  function centerHtml() {
+    var p = cur();
+    var phase = state.phase;
+    var h = '';
+    h += '<div class="center-name" style="color:' + p.color + '">' + esc(p.name) + ' <span class="center-career">' + esc(p.career) + '</span></div>';
+    h += diceHtml();
+
+    if (state.over) {
+      h += state.winner === null ? '<div class="bigmsg">💀 全员出局</div>' :
+        '<div class="bigmsg">🏆 ' + esc(state.players[state.winner].name) + ' 获胜！</div>';
+      h += '<button class="primary" data-act="restart">再来一局</button>';
+      return h;
+    }
+
+    if (p.isBot) {
+      h += '<div class="hint">🤖 机器人思考中…</div>';
+      return h;
+    }
+
+    if (phase === 'roll') {
+      var opts = G.diceChoices(state);
+      if (p.stage === 'rat-race' && G.isQualified(p)) {
+        h += '<button class="fastbtn" data-act="enterFastTrack">🚀 进入快车道</button>';
+      }
+      h += '<div class="rollrow">' + opts.map(function (n) {
+        return '<button class="primary rollbtn" data-act="roll" data-n="' + n + '">🎲 掷 ' + n + ' 粒骰子</button>';
+      }).join('') + '</div>';
+      if (p.stage === 'rat-race' && !G.isQualified(p)) {
+        h += '<div class="hint">非工资收入 ' + G.money(G.passiveIncome(p)) + ' / 总支出 ' + G.money(G.totalExpenses(p)) + ' —— 还没达标</div>';
+      }
+      h += '<div class="finrow"><button class="ghost" data-act="openLoan">🏦 银行贷款</button>' +
+           '<button class="ghost" data-act="openRepay">💳 还款</button></div>';
+      return h;
+    }
+
+    if (phase === 'end') {
+      h += '<button class="primary" data-act="endTurn">结束回合 ▶</button>';
+      h += '<div class="finrow"><button class="ghost" data-act="openLoan">🏦 银行贷款</button>' +
+           '<button class="ghost" data-act="openRepay">💳 还款</button></div>';
+      return h;
+    }
+
+    h += '<div class="hint">请处理弹窗中的事项…</div>';
+    return h;
+  }
+
+  function playerCard(p, idx) {
+    var tc = p.stage === 'fast-track';
+    var cf = tc ? G.ftIncome(p) : G.monthlyCashflow(p);
+    var h = '<div class="pcard' + (idx === state.cur ? ' on' : '') + (p.out ? ' out' : '') + '">' +
+      '<div class="phead"><span class="pdot" style="background:' + p.color + '"></span>' +
+      '<b>' + esc(p.name) + '</b>' + (p.isBot ? ' <span class="tag">🤖</span>' : '') +
+      (idx === state.cur ? ' <span class="tag curtag">当前</span>' : '') +
+      '<span class="pcareer">' + esc(p.career) + '</span></div>';
+
+    h += '<div class="pgrid">' +
+      '<span>现金</span><b>' + G.money(p.cash) + '</b>' +
+      '<span>月现金流</span><b class="' + (cf < 0 ? 'neg' : 'pos') + '">' + (cf >= 0 ? '+' : '') + G.money(cf) + '</b>' +
+      '<span>非工资收入</span><b>' + G.money(G.passiveIncome(p)) + '</b>' +
+      '<span>总支出</span><b>' + G.money(G.totalExpenses(p)) + '</b>' +
+      '</div>';
+
+    if (!tc) {
+      var q = G.isQualified(p);
+      h += '<div class="pqual' + (q ? ' yes' : '') + '">' + (q ? '✔ 已达标，可进入快车道' : '非工资收入需 &gt; 总支出') + '</div>';
+    } else {
+      h += '<div class="pft">快车道 · 初始 ' + G.money(p.ftInitial) + ' → 现在 ' + G.money(G.ftIncome(p)) +
+        ' <span class="dim">(目标 ' + G.money(p.ftInitial + 50000) + ')</span></div>';
+    }
+    if (p.skipTurns > 0) h += '<div class="pflag">停赛 ' + p.skipTurns + ' 轮</div>';
+    if (p.charityTurns > 0) h += '<div class="pflag">慈善 ' + p.charityTurns + ' 轮</div>';
+    if (p.ftCharity) h += '<div class="pflag">快车道慈善</div>';
+    if (p.children) h += '<div class="pflag">孩子 ×' + p.children + '</div>';
+    if (p.dream) h += '<div class="pdream">梦想：' + esc(dreamName(p.dream)) + '</div>';
+    h += '</div>';
+    return h;
+  }
+
+  function dreamName(id) {
+    for (var i = 0; i < D.dreams.length; i++) if (D.dreams[i].id === id) return D.dreams[i].name;
+    return '';
+  }
+
+  function renderFastTrack() {
+    var cells = D.fastTrack.map(function (s, i) {
+      var label = '', cls = '';
+      if (s.type === 'business') { label = s.name; cls = 'ft-biz'; }
+      else if (s.type === 'dream') { label = '梦想'; cls = 'ft-dream'; }
+      else if (s.type === 'cashflow_day') { label = '月现金流量日'; cls = 'ft-cash'; }
+      else if (s.type === 'charity') { label = '慈善'; cls = 'ft-char'; }
+      else if (s.type === 'taxAudit') { label = '税务审计'; cls = 'ft-risk'; }
+      else if (s.type === 'divorce') { label = '离婚'; cls = 'ft-risk'; }
+      else if (s.type === 'lawsuit') { label = '官司'; cls = 'ft-risk'; }
+      var toks = '';
+      state.players.forEach(function (p) {
+        if (p.stage === 'fast-track' && p.ftPos === i) {
+          toks += '<span class="tok" style="background:' + p.color + '">' + esc(p.name.slice(0, 1)) + '</span>';
+        }
+      });
+      return '<div class="ftcell ' + cls + '" title="' + esc(fastTip(s)) + '"><span>' + esc(label) + '</span>' + toks + '</div>';
+    }).join('');
+    return '<div class="ftstrip">' + cells + '</div>';
+  }
+  function fastTip(s) {
+    if (s.type === 'business') return s.name + ' · ' + G.money(s.cost) + ' · 月现金流 +' + G.money(s.cf);
+    if (s.type === 'dream') return '梦想 · ' + dreamName(s.dreamId);
+    return s.name || '';
+  }
+
+  function renderLog() {
+    var arr = state.log.slice(-80);
+    return arr.map(function (l) {
+      return '<div class="logline">' + esc(l.text) + '</div>';
+    }).join('');
+  }
+
+  function renderGame() {
+    var p = cur();
+    app.innerHTML =
+      '<div class="topbar">' +
+        '<div class="brand">💵 富爸爸 · 现金流</div>' +
+        '<div class="roundinfo">第 ' + state.round + ' 轮 · <b style="color:' + p.color + '">' + esc(p.name) + '</b> 的回合' +
+          (p.stage === 'fast-track' ? ' · <span class="fttag">快车道</span>' : '') + '</div>' +
+        '<div class="topacts">' +
+          '<button class="ghost" data-act="showRules">规则</button>' +
+          '<button class="ghost" data-act="restart">重开</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="game">' +
+        '<div class="left">' + renderBoard() +
+          '<div class="fttitle">快车道（40 格）</div>' + renderFastTrack() +
+          '<div class="logbox"><div class="loghead">📜 记录</div><div class="logscroll" id="logscroll">' + renderLog() + '</div></div>' +
+        '</div>' +
+        '<aside class="sidebar">' + state.players.map(playerCard).join('') + '</aside>' +
+      '</div>' +
+      '<div id="modalRoot">' + renderModal() + '</div>';
+
+    var ls = document.getElementById('logscroll');
+    if (ls) ls.scrollTop = ls.scrollHeight;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 弹窗                                                                */
+  /* ------------------------------------------------------------------ */
+  function renderModal() {
+    var html = '';
+
+    /* 选梦想 */
+    if (dreamPick >= 0 && state && !state.over) {
+      var p = state.players[dreamPick];
+      html = '<div class="overlay"><div class="modal">' +
+        '<h2>' + esc(p.name) + '，选择你的梦想</h2>' +
+        '<p class="dim">把奶酪放在快车道的梦想格上；之后停在它上面并买下，就获胜。</p>' +
+        '<div class="dreamgrid">' +
+        D.dreams.map(function (d) {
+          return '<button class="dreambtn" data-act="pickDream" data-id="' + d.id + '">' +
+            '<b>' + esc(d.name) + '</b><span>' + G.money(d.cost) + '</span></button>';
+        }).join('') +
+        '</div></div></div>';
+      return html;
+    }
+
+    if (modal && modal.kind === 'rules') {
+      html = '<div class="overlay"><div class="modal rulesmodal">' +
+        '<h2>规则速查</h2>' +
+        '<ul class="rulelist">' +
+        '<li><b>老鼠赛跑</b>：每回合掷 1 粒骰子。停在/经过「银行结算日」收（或付）一次月现金流；机会格抽「小生意卡」（≤$5,000）或「大买卖卡」（≥$6,000）。</li>' +
+        '<li><b>额外支出</b>强制付；<b>慈善</b>可捐总收入的 10% → 之后 3 轮可掷 2 粒骰子；<b>孩子</b>最多 3 个；<b>失业</b>付总支出 + 停赛 2 轮。</li>' +
+        '<li><b>银行贷款</b>：以 $1,000 为单位，月息 10%（每借 $1,000 → 每月利息 $100）。</li>' +
+        '<li><b>进入快车道</b>：非工资收入 &gt; 总支出 时，可在任意一轮开始进入。初始「现金流量日」收入 = 非工资收入 × 100（千位四舍五入）。</li>' +
+        '<li><b>快车道</b>：掷 2 粒骰子。停在/经过「月现金流量日」领收入；绿格买企业（付全款，增加月现金流）；粉格买梦想。</li>' +
+        '<li><b>快车道风险</b>：税务审计 / 官司 → 付一半现金；离婚 → 失去全部现金。慈善后可每轮选 1/2/3 粒骰子。</li>' +
+        '<li><b>获胜</b>：买下自己的梦想；或「现金流量日」收入比初始多 $50,000。</li>' +
+        '<li><b>破产</b>：银行结算日现金流为负又付不出 → 资产按首期支付的一半出售，停赛 3 轮；卖光仍为负 → 出局。</li>' +
+        '</ul>' +
+        '<button class="primary" data-act="closeModal">知道了</button>' +
+        '</div></div>';
+      return html;
+    }
+
+    if (modal && (modal.kind === 'loan' || modal.kind === 'repay')) {
+      var p2 = cur();
+      if (modal.kind === 'loan') {
+        html = '<div class="overlay"><div class="modal">' +
+          '<h2>🏦 银行贷款</h2>' +
+          '<p class="dim">以 $1,000 为单位，月息 10%：每借 $1,000 → 每月「银行贷款支出」+$100。</p>' +
+          '<div class="loanrow"><input id="loanAmt" type="number" min="1000" step="1000" value="1000"> 美元</div>' +
+          '<div class="quickrow">' +
+            [1000, 5000, 10000, 20000].map(function (n) {
+              return '<button class="ghost" data-act="loanQuick" data-n="' + n + '">' + G.money(n) + '</button>';
+            }).join('') + '</div>' +
+          '<p class="dim">当前现金 ' + G.money(p2.cash) + ' · 现有银行贷款 ' + G.money(p2.debts.bankLoan) + '</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="doLoan">借入</button>' +
+          '<button class="ghost" data-act="closeModal">取消</button></div>' +
+          '</div></div>';
+        return html;
+      }
+      /* 还款 */
+      var rows = '';
+      rows += '<div class="repayrow"><span>银行贷款（可分次，$1,000 为单位）</span><b>' + G.money(p2.debts.bankLoan) + '</b>' +
+        (p2.debts.bankLoan > 0 ? '<input id="repayAmt" type="number" min="1000" step="1000" value="' + Math.min(p2.debts.bankLoan, 1000) + '">' +
+          '<button class="ghost" data-act="doRepayLoan">还</button>' : '') + '</div>';
+      var DEBTS = [['home', '住房抵押贷款'], ['education', '教育贷款'], ['car', '购车贷款'], ['creditCard', '信用卡'], ['extra', '额外负债']];
+      DEBTS.forEach(function (d) {
+        if (p2.debts[d[0]] > 0) {
+          rows += '<div class="repayrow"><span>' + d[1] + '（需一次还清）</span><b>' + G.money(p2.debts[d[0]]) + '</b>' +
+            '<button class="ghost" data-act="doRepayDebt" data-key="' + d[0] + '">还清</button></div>';
+        }
+      });
+      html = '<div class="overlay"><div class="modal">' +
+        '<h2>💳 还款</h2><p class="dim">当前现金 ' + G.money(p2.cash) + '。除银行贷款外，其他负债必须一次性还清。</p>' +
+        rows + '<div class="modalfoot"><button class="ghost" data-act="closeModal">关闭</button></div>' +
+        '</div></div>';
+      return html;
+    }
+
+    if (state.over) {
+      if (state.winner === null) {
+        return '<div class="overlay"><div class="modal winmodal">' +
+          '<div class="trophy">💀</div><h2>全员出局</h2>' +
+          '<p class="dim">第 ' + state.round + ' 轮</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="restart">再来一局</button></div>' +
+          '</div></div>';
+      }
+      return '<div class="overlay"><div class="modal winmodal">' +
+        '<div class="trophy">🏆</div>' +
+        '<h2>' + esc(state.players[state.winner].name) + ' 获胜！</h2>' +
+        '<p class="dim">第 ' + state.round + ' 轮 · ' + esc(state.players[state.winner].career) + '</p>' +
+        '<div class="modalfoot"><button class="primary" data-act="restart">再来一局</button></div>' +
+        '</div></div>';
+    }
+
+    var pd = state.pending;
+    if (!pd) return '';
+
+    switch (state.phase) {
+      case 'dealChoice':
+        return '<div class="overlay"><div class="modal">' +
+          '<h2>机会！抽哪种卡？</h2>' +
+          '<p class="dim">小生意卡：$5,000 以下的投资 · 大买卖卡：$6,000 以上的大投资</p>' +
+          '<div class="dealchoice">' +
+            '<button class="bigchoice small" data-act="chooseDeal" data-deck="small"><b>小生意卡</b><span>股票 · 基金 · 小房产 · 金币</span></button>' +
+            '<button class="bigchoice big" data-act="chooseDeal" data-deck="big"><b>大买卖卡</b><span>公寓楼 · 企业 · 大房产</span></button>' +
+          '</div>' +
+          '</div></div>';
+
+      case 'deal': {
+        var c = pd.card;
+        var body = '';
+        if (c.type === 'stock') {
+          body = '<div class="cardname">📈 ' + esc(c.name) + '</div>' +
+            '<div class="cardnums"><div><span>今日价格</span><b>' + G.money(c.price) + '</b></div>' +
+            '<div><span>价格范围</span><b>' + G.money(c.lo) + ' – ' + G.money(c.hi) + '</b></div></div>' +
+            '<p class="dim">只有你能按这个价格买，想买多少股就买多少股。</p>' +
+            '<div class="loanrow">买入股数：<input id="shareAmt" type="number" min="1" step="1" value="' + Math.max(1, Math.floor(cur().cash / c.price / 2)) + '"> 股 ' +
+            '<span class="dim">（最多 ' + Math.floor(cur().cash / c.price) + ' 股）</span></div>' +
+            '<div class="modalfoot"><button class="primary" data-act="buyDeal">买入</button>' +
+            '<button class="ghost" data-act="passDeal">放弃</button></div>';
+        } else if (c.type === 'gold') {
+          body = '<div class="cardname">🪙 ' + esc(c.name) + '</div>' +
+            '<div class="cardnums"><div><span>数量</span><b>' + c.count + ' 枚</b></div>' +
+            '<div><span>总价</span><b>' + G.money(c.cost) + '</b></div></div>' +
+            '<div class="modalfoot"><button class="primary" data-act="buyDeal">买下</button>' +
+            '<button class="ghost" data-act="passDeal">放弃</button></div>';
+        } else {
+          body = '<div class="cardname">' + (c.type === 'business' ? '🏭 ' : '🏠 ') + esc(c.name) + '</div>' +
+            '<div class="cardnums">' +
+              '<div><span>总成本</span><b>' + G.money(c.cost) + '</b></div>' +
+              '<div><span>首期支付</span><b>' + G.money(c.down) + '</b></div>' +
+              '<div><span>抵押贷款</span><b>' + G.money(c.mortgage || 0) + '</b></div>' +
+              '<div><span>月现金流</span><b class="pos">+' + G.money(c.cf) + '</b></div>' +
+            '</div>' +
+            (cur().cash < c.down ? '<p class="warnline">现金不够付首付（差 ' + G.money(c.down - cur().cash) + '）—— 买入会自动向银行借 $1,000 整数倍的贷款（月息 10%）</p>' : '') +
+            '<div class="modalfoot"><button class="primary" data-act="buyDeal">买下（付首付 ' + G.money(c.down) + '）</button>' +
+            '<button class="ghost" data-act="passDeal">放弃</button></div>';
+        }
+        return '<div class="overlay"><div class="modal cardmodal">' + body + '</div></div>';
+      }
+
+      case 'market': {
+        var mc = pd.card;
+        var mbody = '';
+        if (mc.type === 'damage') {
+          mbody = '<div class="cardname">⚠️ ' + esc(mc.name) + '</div><p>需支付维修费 <b>' + G.money(mc.cost) + '</b></p>' +
+            '<div class="modalfoot"><button class="primary" data-act="marketSkip">支付</button></div>';
+        } else {
+          var elig = G.marketEligible(state, mc);
+          mbody = '<div class="cardname">📣 市场风云 · ' + esc(mc.name) + '</div>';
+          if (mc.type === 'reOffer') {
+            mbody += '<p>' + (mc.mode === 'plus' ? '愿意以「你的原成本 + ' + G.money(mc.value) + '」收购' :
+              '愿意以「你的原成本 + ' + mc.value + '%」收购') + '</p>';
+          } else if (mc.type === 'goldOffer') {
+            mbody += '<p>每枚金币出价 <b>' + G.money(mc.price) + '</b></p>';
+          }
+          if (!elig.length) {
+            mbody += '<p class="dim">你没有符合条件的资产，这张卡对你没有影响。</p>' +
+              '<div class="modalfoot"><button class="primary" data-act="marketSkip">知道了</button></div>';
+          } else {
+            mbody += '<div class="selllist">' + elig.map(function (a) {
+              var price = G.marketPrice(mc, a);
+              var net = a.kind === 'gold' ? price : price - (a.mortgage || 0);
+              return '<label class="sellrow"><input type="checkbox" data-sell="' + a.id + '"> ' +
+                esc(a.name) + ' · 出价 ' + G.money(price) +
+                (a.kind === 'gold' ? '' : ' · 还抵押 ' + G.money(a.mortgage || 0) + ' → 净得 ' + G.money(net)) +
+                '</label>';
+            }).join('') + '</div>' +
+            '<div class="modalfoot"><button class="primary" data-act="doSell">卖出选中的</button>' +
+            '<button class="ghost" data-act="marketSkip">不卖</button></div>';
+          }
+        }
+        return '<div class="overlay"><div class="modal">' + mbody + '</div></div>';
+      }
+
+      case 'doodad':
+        return '<div class="overlay"><div class="modal">' +
+          '<div class="cardname">💸 额外支出</div>' +
+          '<h2>' + esc(pd.card.name) + '</h2>' +
+          '<p>支付 <b>' + G.money(pd.card.cost) + '</b>' + (cur().cash < pd.card.cost ? '（现金不够会自动向银行借）' : '') + '</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="doDoodad">支付</button></div>' +
+          '</div></div>';
+
+      case 'charity':
+        return '<div class="overlay"><div class="modal">' +
+          '<div class="cardname">❤️ 慈善事业</div>' +
+          '<p>捐出总收入的 10%（<b>' + G.money(pd.amount) + '</b>），换取接下来 3 轮可掷 2 粒骰子。</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="doCharity" data-yes="1">捐款</button>' +
+          '<button class="ghost" data-act="doCharity" data-yes="0">不捐</button></div>' +
+          '</div></div>';
+
+      case 'ftBusiness':
+        return '<div class="overlay"><div class="modal">' +
+          '<div class="cardname">🏭 快车道 · 企业投资</div>' +
+          '<h2>' + esc(pd.space.name) + '</h2>' +
+          '<div class="cardnums"><div><span>价格（付全款）</span><b>' + G.money(pd.space.cost) + '</b></div>' +
+          '<div><span>月现金流</span><b class="pos">+' + G.money(pd.space.cf) + '</b></div></div>' +
+          '<p class="dim">当前现金 ' + G.money(cur().cash) + '。快车道上不能向银行贷款。</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="ftBusiness" data-buy="1"' + (cur().cash < pd.space.cost ? ' disabled' : '') + '>买下</button>' +
+          '<button class="ghost" data-act="ftBusiness" data-buy="0">放弃</button></div>' +
+          '</div></div>';
+
+      case 'ftDream':
+        return '<div class="overlay"><div class="modal">' +
+          '<div class="cardname">✨ 梦想</div>' +
+          '<h2>' + esc(pd.dream.name) + '</h2>' +
+          '<p>买下它需要 <b>' + G.money(pd.dream.cost) + '</b>。' +
+          (cur().dream === pd.dream.id ? ' 这是<b>你的梦想</b> —— 买下就获胜！' : ' 这不是你选的梦想（买了也不算获胜）。') + '</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="ftDream" data-buy="1"' + (cur().cash < pd.dream.cost ? ' disabled' : '') + '>买下</button>' +
+          '<button class="ghost" data-act="ftDream" data-buy="0">放弃</button></div>' +
+          '</div></div>';
+
+      case 'ftCharity':
+        return '<div class="overlay"><div class="modal">' +
+          '<div class="cardname">❤️ 快车道 · 慈善事业</div>' +
+          '<p>接受慈善后，之后每一轮你都可以选择掷 1 / 2 / 3 粒骰子。</p>' +
+          '<div class="modalfoot"><button class="primary" data-act="ftCharity" data-yes="1">接受</button>' +
+          '<button class="ghost" data-act="ftCharity" data-yes="0">不要</button></div>' +
+          '</div></div>';
+
+      default:
+        return '';
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 主渲染 + 机器人驱动                                                  */
+  /* ------------------------------------------------------------------ */
+  function render() {
+    window.__cfState = state;   /* 调试 / 自动化测试用 */
+    if (!state) { renderSetup(); return; }
+    renderGame();
+    maybeBot();
+  }
+
+  function maybeBot() {
+    if (botTimer) { clearTimeout(botTimer); botTimer = null; }
+    if (!state || state.over) return;
+    if (dreamPick >= 0) return;
+    var p = state.players[state.cur];
+    if (!p.isBot) return;
+    botTimer = setTimeout(function () {
+      botTimer = null;
+      if (!state || state.over) return;
+      G.botAct(state);
+      render();
+    }, BOT_DELAY);
+  }
+
+  function afterAction() {
+    render();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 交互                                                                */
+  /* ------------------------------------------------------------------ */
+  app.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-pname') !== null) {
+      var i = +t.getAttribute('data-pname');
+      setup.players[i].name = t.value;
+    }
+  });
+
+  app.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-act]') : null;
+    if (!b) return;
+    var act = b.getAttribute('data-act');
+
+    /* -------- 设置 -------- */
+    if (act === 'toggle') { var i = +b.getAttribute('data-i'); setup.players[i].isBot = !setup.players[i].isBot; renderSetup(); return; }
+    if (act === 'remove') { var i2 = +b.getAttribute('data-i'); setup.players.splice(i2, 1); renderSetup(); return; }
+    if (act === 'add') { if (setup.players.length < 6) setup.players.push({ name: '玩家' + (setup.players.length + 1), isBot: false }); renderSetup(); return; }
+    if (act === 'start') { startGame(); return; }
+    if (act === 'restart') { state = null; dreamPick = -1; modal = null; renderSetup(); return; }
+
+    /* -------- 选梦想 -------- */
+    if (act === 'pickDream') {
+      var id = b.getAttribute('data-id');
+      state.players[dreamPick].dream = id;
+      dreamPick = -1;
+      for (var k = 0; k < state.players.length; k++) if (!state.players[k].dream) { dreamPick = k; break; }
+      render();
+      return;
+    }
+
+    if (!state) return;
+
+    if (act === 'showRules') { modal = { kind: 'rules' }; renderGame(); return; }
+    if (act === 'closeModal') { modal = null; renderGame(); return; }
+    if (act === 'openLoan') { modal = { kind: 'loan' }; renderGame(); return; }
+    if (act === 'openRepay') { modal = { kind: 'repay' }; renderGame(); return; }
+
+    if (act === 'loanQuick') {
+      var el = document.getElementById('loanAmt');
+      if (el) el.value = b.getAttribute('data-n');
+      return;
+    }
+    if (act === 'doLoan') {
+      var amt = +document.getElementById('loanAmt').value;
+      G.takeLoan(state, amt);
+      modal = null; renderGame(); return;
+    }
+    if (act === 'doRepayLoan') {
+      var ra = +document.getElementById('repayAmt').value;
+      G.repayLoan(state, ra);
+      modal = null; renderGame(); return;
+    }
+    if (act === 'doRepayDebt') {
+      G.repayDebt(state, b.getAttribute('data-key'));
+      modal = null; renderGame(); return;
+    }
+
+    if (act === 'roll') { G.rollDice(state, +b.getAttribute('data-n')); afterAction(); return; }
+    if (act === 'endTurn') { G.endTurn(state); afterAction(); return; }
+    if (act === 'enterFastTrack') { G.enterFastTrack(state); afterAction(); return; }
+    if (act === 'chooseDeal') { G.chooseDeal(state, b.getAttribute('data-deck')); afterAction(); return; }
+
+    if (act === 'buyDeal') {
+      var c = state.pending.card;
+      if (c.type === 'stock') {
+        var sh = +document.getElementById('shareAmt').value;
+        G.resolveDeal(state, { buy: true, shares: sh });
+      } else G.resolveDeal(state, { buy: true });
+      afterAction(); return;
+    }
+    if (act === 'passDeal') { G.resolveDeal(state, { buy: false }); afterAction(); return; }
+
+    if (act === 'doSell') {
+      var ids = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-sell]'), function (cb) {
+        if (cb.checked) ids.push(+cb.getAttribute('data-sell'));
+      });
+      G.resolveMarket(state, { sellIds: ids });
+      afterAction(); return;
+    }
+    if (act === 'marketSkip') { G.resolveMarket(state, {}); afterAction(); return; }
+    if (act === 'doDoodad') { G.resolveDoodad(state); afterAction(); return; }
+    if (act === 'doCharity') { G.resolveCharity(state, b.getAttribute('data-yes') === '1'); afterAction(); return; }
+    if (act === 'ftBusiness') { G.resolveFtBusiness(state, b.getAttribute('data-buy') === '1'); afterAction(); return; }
+    if (act === 'ftDream') { G.resolveFtDream(state, b.getAttribute('data-buy') === '1'); afterAction(); return; }
+    if (act === 'ftCharity') { G.resolveFtCharity(state, b.getAttribute('data-yes') === '1'); afterAction(); return; }
+  });
+
+  function randomDreamId() {
+    return D.dreams[Math.floor(Math.random() * D.dreams.length)].id;
+  }
+
+  function startGame() {
+    state = G.newGame({
+      players: setup.players.map(function (p, i) { return { name: p.name || ('玩家' + (i + 1)), isBot: p.isBot }; }),
+    });
+    state.players.forEach(function (p) { if (p.isBot) p.dream = randomDreamId(); });
+    dreamPick = -1;
+    for (var i = 0; i < state.players.length; i++) if (!state.players[i].dream) { dreamPick = i; break; }
+    modal = null;
+    render();
+  }
+
+  renderSetup();
+})();
+
+</script>
+</body>
+</html>
