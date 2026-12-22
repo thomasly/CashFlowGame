@@ -1,0 +1,180 @@
+/**
+ * 《富爸爸现金流》CASHFLOW 101 · 引擎与 AI 单元测试（全新版本）
+ * 运行： node tests/engine.test.mjs
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..');
+const sandbox = { console };
+sandbox.window = sandbox; sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+for (const f of ['assets/data.js', 'assets/engine.js', 'assets/ai.js']) {
+  vm.runInContext(readFileSync(join(root, f), 'utf8'), sandbox, { filename: f });
+}
+const D = sandbox.CF_DATA, G = sandbox.CFGame, AI = sandbox.CFAI;
+
+let passed = 0, failed = 0; const failures = [];
+function ok(cond, name) { if (cond) passed++; else { failed++; failures.push(name); } }
+function eq(a, e, name) { const sa = JSON.stringify(a), se = JSON.stringify(e); ok(sa === se, name + ' 期望=' + se + ' 实际=' + sa); }
+
+function setNextDie(state, n) {
+  for (let x = 1; x < 2000000; x++) {
+    const r = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    if (Math.floor(r / 4294967296 * 6) + 1 === n) { state.rng = x; return; }
+  }
+  throw new Error('找不到 seed');
+}
+function fresh(n = 2, seed = 7) {
+  const st = G.newGame({ players: Array.from({ length: n }, (_, i) => ({ name: 'P' + (i + 1), isBot: false })), seed });
+  st.players.forEach((p, i) => { p.dream = D.dreams[i % D.dreams.length].id; });
+  return st;
+}
+
+/* 1. 数据 */
+{
+  eq(D.careers.length, 12, '12 张职业卡');
+  eq(D.ratRace.length, 24, '老鼠赛跑 24 格');
+  eq(D.fastTrack.length, 48, '快车道 48 格');
+  eq(D.dreams.length, 23, '梦想 23');
+  eq(D.smallDeals.length, 56, '小生意 56');
+  eq(D.bigDeals.length, 42, '大买卖 42');
+  eq(D.market.length, 45, '市场风云 45');
+  eq(D.doodads.length, 42, '额外支出 42');
+  const rc = {}; D.ratRace.forEach((s) => rc[s.type] = (rc[s.type] || 0) + 1);
+  eq(rc, { opportunity: 12, doodad: 3, charity: 1, payday: 3, market: 3, baby: 1, downsized: 1 }, '老鼠赛跑格构成');
+  const fc = {}; D.fastTrack.forEach((s) => fc[s.type] = (fc[s.type] || 0) + 1);
+  eq(fc, { dream: 23, business: 18, charity: 1, cashflow_day: 3, taxAudit: 1, divorce: 1, lawsuit: 1 }, '快车道格构成');
+  const doc = D.careers.find((c) => c.name === '医生');
+  eq([doc.salary, doc.savings, doc.perChild], [13200, 400, 640], '医生数据');
+  for (const c of D.careers) {
+    const e = c.expenses;
+    const sum = e.tax + e.home + e.education + e.car + e.creditCard + e.extra + e.other;
+    ok(c.salary - sum > 0, c.name + ' 工资−总支出>0');
+  }
+}
+/* 2. 开局 */
+{
+  const st = fresh(1);
+  const p = st.players[0], c = D.careers.find((x) => x.name === p.career);
+  eq(p.cash, G.monthlyCashflow(p) + c.savings, '起始现金 = 月现金流 + 储蓄');
+  eq(p.pos, 23, '开局在开始箭头（第 1 格前）');
+  eq(p.stage, 'rat-race', '老鼠赛跑');
+  setNextDie(st, 1); G.rollDice(st, 1);
+  eq(p.pos, 0, '第一步落到第 1 格');
+  eq(st.phase, 'dealChoice', '第 1 格是机会');
+}
+/* 3. 银行结算日 */
+{
+  const st = fresh(1);
+  const p = st.players[0]; p.pos = 4; p.cash = 0;
+  const cf = G.monthlyCashflow(p);
+  setNextDie(st, 1); G.rollDice(st, 1);
+  eq(p.pos, 5, '第 6 格 = 银行结算日');
+  eq(p.cash, cf, '停在银行结算日领月现金流');
+  eq(st.phase, 'end', '可结束回合');
+}
+/* 4. 买房 / 股息 / 拆股 */
+{
+  const st = fresh(1); const p = st.players[0];
+  const card = D.smallDeals.find((c) => c.type === 'realEstate' && c.cf > 0);
+  st.phase = 'deal'; st.pending = { type: 'deal', deck: 'small', card };
+  p.cash = 100000; G.resolveDeal(st, { buy: true });
+  eq(p.cash, 100000 - card.down, '付首付');
+  eq(p.passive.realEstate, card.cf, '月现金流增加');
+}
+{
+  const st = fresh(1); const p = st.players[0];
+  const card = D.smallDeals.find((c) => c.type === 'stock' && c.dividend > 0);
+  st.phase = 'deal'; st.pending = { type: 'deal', deck: 'small', card };
+  p.cash = 100000; G.resolveDeal(st, { buy: true, shares: 10 });
+  eq(p.passive.dividend, card.dividend * 10, '股息计入非工资收入');
+}
+{
+  const st = fresh(1); const p = st.players[0];
+  p.assets.push({ id: 1, kind: 'stock', name: 'MYT4U', symbol: 'MYT4U', shares: 100, price: 10, cost: 1000, dividend: 0, cf: 0 });
+  const split = D.smallDeals.find((c) => c.type === 'stockSplit' && c.ratio === 2);
+  st.phase = 'deal'; st.pending = { type: 'deal', deck: 'small', card: split };
+  G.resolveDeal(st, {});
+  eq(p.assets[0].shares, 200, '2:1 拆股 → 200 股');
+}
+/* 5. 慈善 3 轮倒计时 */
+{
+  const st = fresh(2); const p = st.players[0];
+  p.pos = 2; setNextDie(st, 1); G.rollDice(st, 1);
+  eq(st.phase, 'charity', '第 4 格是慈善');
+  G.resolveCharity(st, true);
+  eq(p.charityTurns, 3, '慈善 3 轮');
+  st.phase = 'roll';
+  eq(G.diceChoices(st).join(','), '1,2', '可掷 1 或 2 粒');
+  st.phase = 'end'; G.endTurn(st);       // 到 P2
+  st.phase = 'end'; G.endTurn(st);       // 回到 P1
+  eq(p.charityTurns, 3, '回到自己时还没扣');
+  st.phase = 'end'; G.endTurn(st);       // P1 这一轮结束 → 扣 1
+  eq(p.charityTurns, 2, '下一轮结束扣 1 → 2');
+}
+/* 6. 孩子 / 失业 */
+{
+  const st = fresh(1); const p = st.players[0];
+  p.pos = 10; setNextDie(st, 1); G.rollDice(st, 1);
+  eq(p.children, 1, '孩子 +1');
+  eq(p.expenses.child, p.perChild, '孩子支出增加');
+  p.pos = 18; st.phase = 'roll'; setNextDie(st, 1); G.rollDice(st, 1);
+  eq(p.skipTurns, 2, '失业停 2 轮');
+}
+/* 7. 快车道 */
+{
+  const st = fresh(1); const p = st.players[0];
+  Object.keys(p.expenses).forEach((k) => p.expenses[k] = 0);
+  p.passive.realEstate = 2642;
+  eq(G.enterFastTrack(st), true, '可进入快车道');
+  eq(p.ftInitial, 300000, '2,642 → 3,000 → 300,000');
+  eq(G.diceChoices(st).join(','), '2', '快车道 2 粒骰子');
+  eq(G.takeLoan(st, 1000), false, '快车道不能贷款');
+}
+{
+  const st = fresh(1); const p = st.players[0];
+  p.stage = 'fast-track'; p.ftPos = 14; p.cash = 5000; p.ftCharity = true;
+  st.phase = 'roll'; setNextDie(st, 1); G.rollDice(st, 1);
+  eq(p.ftPos, 15, '第 16 格 = 税务审计');
+  eq(p.cash, 2500, '交一半现金');
+  p.ftPos = 30; st.phase = 'roll'; p.cash = 5000; setNextDie(st, 1); G.rollDice(st, 1);
+  eq(p.cash, 0, '第 32 格 = 离婚');
+}
+/* 8. 市场风云：所有人可卖 */
+{
+  const st = fresh(2); const [p0, p1] = st.players;
+  p0.assets.push({ id: 1, kind: 'realEstate', name: '2室1厅', cls: '2br', units: 1, cost: 40000, down: 5000, mortgage: 35000, cf: 220 });
+  p1.assets.push({ id: 1, kind: 'realEstate', name: '2室1厅', cls: '2br', units: 1, cost: 40000, down: 5000, mortgage: 35000, cf: 220 });
+  const card = D.market.find((c) => c.kind === 'buyer' && c.target === '2br');
+  eq(G.marketEligible(st, card).length, 2, '所有玩家都可卖');
+  st.phase = 'market'; st.pending = { type: 'market', card };
+  G.resolveMarket(st, { sellIds: ['0:1', '1:1'] });
+  eq(p0.assets.length + p1.assets.length, 0, '两人都卖掉');
+  ok(p0.cash > 0, '收到净额');
+}
+/* 9. 破产 / 结束 */
+{
+  const st = fresh(1); const p = st.players[0];
+  p.cash = 0; p.expenses.other += 100000; p.pos = 4;
+  setNextDie(st, 1); G.rollDice(st, 1);
+  ok(p.out || p.skipTurns === 3, '破产处理');
+}
+/* 10. AI 全流程 & 日志 */
+{
+  const st = G.newGame({ players: [{ name: 'A', isBot: true }, { name: 'B', isBot: true }, { name: 'C', isBot: true }], seed: 42 });
+  st.players.forEach((p, i) => p.dream = D.dreams[i].id);
+  let steps = 0;
+  while (!st.over && steps < 100000) { const rec = AI.act(st); if (!rec) break; steps++; }
+  ok(st.over, 'AI 能打完一局（' + steps + ' 步，' + st.round + ' 轮）');
+  ok(st.log.some((l) => l.kind === 'ai' && l.detail), 'AI 决策有原因记录');
+  ok(st.log.filter((l) => l.kind === 'ai').length > 5, 'AI 决策有详细日志');
+}
+
+console.log('\n──────────────────────────────────────────');
+if (failures.length) { console.log('失败：'); failures.forEach((f) => console.log('  ✗ ' + f)); }
+console.log(`\n通过 ${passed} / ${passed + failed}${failed ? `，失败 ${failed}` : '，全部通过 ✓'}`);
+process.exit(failed ? 1 : 0);
