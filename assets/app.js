@@ -169,7 +169,7 @@
       h += '<div class="center-wait"><span class="dots"><i></i><i></i><i></i></span>' + (p.isBot ? '机器人正在行动…' : '正在处理…') + '</div>';
       return h;
     }
-    if (p.isBot) { h += '<div class="center-wait">' + (ui.aiPaused ? '⏸ 卡片已停住，看完后点底部「看完了，继续」' : '<span class="dots"><i></i><i></i><i></i></span>机器人正在思考…') + '</div>'; return h; }
+    if (p.isBot) { h += '<div class="center-wait">' + (state.pending && state.pending.humanChoice ? '⏳ 已暂停 —— 等待你决定是否卖出' : (ui.aiPaused ? '⏸ 卡片已停住，看完后点底部「看完了，继续」' : '<span class="dots"><i></i><i></i><i></i></span>机器人正在思考…')) + '</div>'; return h; }
     if (state.phase === 'roll') {
       if (p.stage === 'rat-race' && G.isQualified(p)) h += '<button class="btn gold enter" data-act="enterFastTrack">🚀 进入快车道</button>';
       var opts = G.diceChoices(state);
@@ -608,6 +608,8 @@
   /* ----------------------------- AI 驱动 ----------------------------- */
   var aiTimer = null;
   function scheduleAI(delay) {
+    // 只要还有人类的决定没做完，就绝不安排 AI 的下一步。
+    if (state && state.pending && state.pending.humanChoice) return;
     if (aiTimer) clearTimeout(aiTimer);
     aiTimer = setTimeout(function () { aiTimer = null; runAIStep(); }, delay === undefined ? Math.round(900 / ui.speed) : delay);
   }
@@ -624,6 +626,11 @@
     render();
     await wait(650);
     var rec = AI.act(state);
+    // 机器人抽到股票卡后，先把「机器人自己」的卖出决定一次做完；
+    // 如果人类也有这只股票，就留下 humanChoice 状态，展示给人类决定（不自动闪过）。
+    if (state.phase === 'stockSell' && state.pending && !state.pending.humanChoice && state.players[state.cur].isBot) {
+      AI.act(state);
+    }
     if (rec && rec.type === 'roll') {
       await animateDiceAndMove();
       await wait(700);   // 停一下看落点

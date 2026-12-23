@@ -194,6 +194,22 @@ function fresh(n = 2, seed = 7) {
   ok(cardLog && cardLog.detail && cardLog.detail.length > 10, '抽卡日志有完整细节');
   ok(cardLog && /小生意卡 ·/.test(cardLog.text) && /总成本/.test(cardLog.detail) && /首期支付/.test(cardLog.detail), '抽卡日志含卡面数值');
 }
+{
+  /* AI 的股票机会窗口：机器人自己的股票先按定价卖出；人类持股必须停下等人类决定 */
+  const st = G.newGame({ players: [{ name: 'H', isBot: false }, { name: 'B', isBot: true }], seed: 2 });
+  st.cur = 1;
+  st.players[0].assets.push({ id: 1, kind: 'stock', name: 'MYT4U', symbol: 'MYT4U', shares: 100, price: 5, cost: 500, dividend: 0, cf: 0 });
+  st.players[1].assets.push({ id: 1, kind: 'stock', name: 'MYT4U', symbol: 'MYT4U', shares: 100, price: 5, cost: 500, dividend: 0, cf: 0 });
+  const sc = D.smallDeals.find((c) => c.type === 'stock' && c.symbol === 'MYT4U' && c.price > 5);
+  st.phase = 'stockSell'; st.pending = { type: 'stockSell', card: sc };
+  AI.act(st);
+  ok(st.pending && st.pending.humanChoice === true, 'AI 的股票窗口：人类持股 → 停下等人类决定');
+  eq(st.players[0].assets.length, 1, '人类持股没有被 AI 卖掉');
+  eq(st.players[1].assets.length, 0, '机器人自己的持股按它的规则卖掉了');
+  st.phase = 'stockSell'; st.pending = { type: 'stockSell', card: sc, humanChoice: true };
+  G.resolveStockSell(st, { sellIds: ['0:1'] });
+  eq(st.players[0].assets.length, 0, '人类确认后才卖掉');
+}
 /* 11. AI 全流程 & 日志 */
 {
   const st = G.newGame({ players: [{ name: 'A', isBot: true }, { name: 'B', isBot: true }, { name: 'C', isBot: true }], seed: 42 });
