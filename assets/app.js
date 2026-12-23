@@ -23,6 +23,7 @@
     logOnlyAI: false,
     toast: null,
     aiBanner: null,
+    aiPaused: false,        // AI 抽卡后停住，等人类看完点击继续
   };
 
   try { var qsp = new URLSearchParams(location.search).get('speed'); if (qsp) ui.speed = +qsp; else { var sp = localStorage.getItem(SPEED_KEY); if (sp) ui.speed = +sp; } } catch (e) {}
@@ -168,7 +169,7 @@
       h += '<div class="center-wait"><span class="dots"><i></i><i></i><i></i></span>' + (p.isBot ? '机器人正在行动…' : '正在处理…') + '</div>';
       return h;
     }
-    if (p.isBot) { h += '<div class="center-wait"><span class="dots"><i></i><i></i><i></i></span>机器人正在思考…</div>'; return h; }
+    if (p.isBot) { h += '<div class="center-wait">' + (ui.aiPaused ? '⏸ 卡片已停住，看完后点底部「看完了，继续」' : '<span class="dots"><i></i><i></i><i></i></span>机器人正在思考…') + '</div>'; return h; }
     if (state.phase === 'roll') {
       if (p.stage === 'rat-race' && G.isQualified(p)) h += '<button class="btn gold enter" data-act="enterFastTrack">🚀 进入快车道</button>';
       var opts = G.diceChoices(state);
@@ -218,6 +219,7 @@
       var l = arr[i];
       if (l.kind === 'round') h += '<div class="log-round">' + esc(l.text) + '</div>';
       else if (l.kind === 'ai') h += '<div class="log-item log-ai"><div class="log-text">' + esc(l.text) + '</div>' + (l.detail ? '<div class="log-detail">' + esc(l.detail) + '</div>' : '') + '</div>';
+      else if (l.kind === 'card') h += '<div class="log-item log-card"><div class="log-text">' + esc(l.text) + '</div>' + (l.detail ? '<div class="log-detail">' + esc(l.detail) + '</div>' : '') + '</div>';
       else h += '<div class="log-item log-' + l.kind + '">' + esc(l.text) + '</div>';
     }
     return h || '<div class="log-empty">暂无记录</div>';
@@ -370,6 +372,7 @@
       case 'stockSell': {
         var sc = pd.card;
         var selig = G.stockSellEligible(state, sc);
+        if (pd.humanChoice) selig = selig.filter(function (e) { return !state.players[e.pid].isBot; });
         var slist = selig.map(function (e) {
           var a = e.asset, owner = state.players[e.pid];
           var sell = owner.isBot ? (sc.price > (a.price || 0)) : false;
@@ -378,7 +381,8 @@
             '<span class="sellnum">成本 $' + (a.price || 0) + ' / 股 → 今日价 $' + sc.price + ' / 股' + (owner.isBot ? '（🤖 预选）' : '') + '</span></label>';
         }).join('');
         return '<div class="overlay"><div class="modal marketmodal"><div class="card-top">📈 所有人可按此价卖出 · ' + esc(sc.name) + '</div>' +
-          '<p class="carddesc">' + esc(sc.desc || '') + '</p><p class="muted">这是股票机会卡：只有抽卡者可以买入；<b>所有人都可以按今日价格卖出</b>自己持有的这只股票。</p>' +
+          '<p class="carddesc">' + esc(sc.desc || '') + '</p><p class="muted">' +
+          (pd.humanChoice ? '🤖 机器人已按自己的理由结算。<b>轮到你决定</b>是否按今日价格卖出你持有的这只股票。' : '这是股票机会卡：只有抽卡者可以买入；<b>所有人都可以按今日价格卖出</b>自己持有的这只股票。') + '</p>' +
           '<div class="selllist">' + slist + '</div><div class="modalfoot"><button class="btn primary" data-act="doStockSell">确认卖出（勾选项）</button>' +
           '<button class="btn ghost" data-act="stockSellSkip">都不卖</button></div></div></div>';
       }
@@ -388,6 +392,7 @@
         var head = '<div class="card-top">📣 市场风云 · ' + esc(mc.name) + '</div><p class="carddesc">' + esc(mc.desc || '') + '</p>';
         if (mc.kind === 'buyer') {
           var elig = G.marketEligible(state, mc);
+          if (pd.humanChoice) elig = elig.filter(function (e) { return !state.players[e.pid].isBot; });
           if (!elig.length) return '<div class="overlay"><div class="modal">' + head + '<p class="muted">目前没有玩家持有符合条件的资产。</p><div class="modalfoot"><button class="btn primary" data-act="marketSkip">知道了</button></div></div></div>';
           var list = elig.map(function (e) {
             var a = e.asset, owner = state.players[e.pid], price = G.marketPrice(mc, a), net = price - (a.mortgage || 0);
@@ -399,7 +404,8 @@
               '<span class="sellnum">出价 ' + money(price) + (a.kind === 'gold' ? '' : ' · 还抵押 ' + money(a.mortgage || 0) + ' → 净得 ' + money(net)) + '</span>' +
               (bot ? '<span class="aisug">🤖 ' + (bot.sell ? '卖' : '不卖') + '：' + esc(bot.reason) + '</span>' : '') + '</label>';
           }).join('');
-          return '<div class="overlay"><div class="modal marketmodal">' + head + '<p class="muted">所有玩家都可按此价出售。🤖 机器人的选择已预选并写明理由。</p>' +
+          return '<div class="overlay"><div class="modal marketmodal">' + head + '<p class="muted">' +
+            (pd.humanChoice ? '🤖 机器人已按自己的理由结算。<b>轮到你决定</b>是否卖出自己的资产。' : '所有玩家都可按此价出售。🤖 机器人的选择已预选并写明理由。') + '</p>' +
             '<div class="selllist">' + list + '</div><div class="modalfoot"><button class="btn primary" data-act="doSell">确认出售（勾选项）</button><button class="btn ghost" data-act="marketSkip">全部不卖</button></div></div></div>';
         }
         var extra = mc.kind === 'damage' ? '<p>所有拥有对应资产的玩家都要支付。</p>' : mc.kind === 'inflation' ? '<p>所有玩家的 3室2厅住宅被银行收回，失去其月现金流。</p>' : mc.kind === 'improve' ? '<p>所有玩家「兼职公司」的月现金流 +' + money(mc.value) + '。</p>' : mc.kind === 'lpSold' ? '<p>所有玩家的「有限合伙人」按原成本 ' + mc.multiple + ' 倍被收购。</p>' : '';
@@ -489,7 +495,21 @@
         '<h2>' + (w ? esc(w.name) + ' 获胜！' : '全员出局') + '</h2><p class="muted">第 ' + state.round + ' 轮' + (w ? ' · ' + esc(w.career) : '') + '</p>' +
         '<div class="modalfoot"><button class="btn primary" data-act="restart">再来一局</button></div></div></div>';
     }
-    return pendingHTML();
+    var ph = pendingHTML();
+    if (ph && ui.aiPaused) {
+      ph = ph.replace('<div class="overlay">', '<div class="overlay botview">');
+      ph += botReadBarHTML();
+    }
+    return ph;
+  }
+
+  function botReadBarHTML() {
+    var p = state.players[state.cur];
+    var lastCard = null;
+    for (var i = state.log.length - 1; i >= 0; i--) if (state.log[i].kind === 'card') { lastCard = state.log[i]; break; }
+    return '<div class="ai-readbar" role="status"><div class="air-copy"><b>🤖 ' + esc(p.name) + ' 的卡片停在这里了</b><span>' +
+      (lastCard ? esc(lastCard.text) : '请看完卡片内容') + ' — 看完再点右侧按钮，卡片不会自动消失。</span></div>' +
+      '<button class="btn primary" data-act="continueAI">看完了，继续 →</button></div>';
   }
 
   /* ----------------------------- 设置界面 ----------------------------- */
@@ -526,7 +546,7 @@
       if (p.isBot) p.dream = D.dreams[Math.floor(Math.random() * D.dreams.length)].id;
       else dreamQueue.push(p.id);
     });
-    ui.modal = null; ui.busy = false; ui.anim = null;
+    ui.modal = null; ui.busy = false; ui.anim = null; ui.aiPaused = false;
     save();
     render();
   }
@@ -592,29 +612,42 @@
     aiTimer = setTimeout(function () { aiTimer = null; runAIStep(); }, delay === undefined ? Math.round(900 / ui.speed) : delay);
   }
 
+  function aiIsWaitingAtCard() {
+    return !!(state && !state.over && state.pending && state.pending.type !== 'dealChoice' && !state.pending.humanChoice && state.players[state.cur].isBot);
+  }
+
   async function runAIStep() {
-    if (!state || state.over || ui.busy) return;
+    if (!state || state.over || ui.busy || ui.aiPaused) return;
     if (!state.players[state.cur].isBot) return;
+    if (state.pending && state.pending.humanChoice) return;
     ui.busy = true;
     render();
     await wait(650);
-    var beforePhase = state.phase;
     var rec = AI.act(state);
     if (rec && rec.type === 'roll') {
       await animateDiceAndMove();
-      await wait(1800);   // 让人类看清落点与卡片
-    } else {
-      // 决策 / 自动结算：给人类留时间看清 AI 的决定
+      await wait(700);   // 停一下看落点
+    } else if (rec && rec.type !== 'endTurn') {
       render();
-      var afterWait = 1500;
-      if (state.phase === 'deal' || state.phase === 'market' || state.phase === 'doodad' || state.phase === 'charity' ||
-          state.phase === 'ftBusiness' || state.phase === 'ftDream' || state.phase === 'ftCharity') afterWait = 2800;
-      else if (state.phase === 'dealChoice') afterWait = 1600;
-      await wait(rec && rec.type === 'endTurn' ? 250 : afterWait);
+      await wait(1000);  // 看清 AI 的决策与理由
+    } else {
+      await wait(180);
+    }
+    // AI 抽到卡 / 落到需要展示的格：停住，等人类点「看完了，继续」；不再自动闪过
+    if (aiIsWaitingAtCard()) {
+      ui.busy = false;
+      ui.aiPaused = true;
+      save(); render();
+      return;
     }
     ui.busy = false;
     save(); render();
-    if (!state.over && state.players[state.cur].isBot) scheduleAI(350);
+    if (!state.over && state.players[state.cur].isBot && !(state.pending && state.pending.humanChoice)) scheduleAI(300);
+  }
+
+  function afterModalStep() {
+    save(); render();
+    if (state && !state.over && state.players[state.cur].isBot && !(state.pending && state.pending.humanChoice)) scheduleAI(300);
   }
 
   /* ----------------------------- 事件 ----------------------------- */
@@ -628,9 +661,11 @@
     if (act === 'removePlayer') { setupPlayers.splice(+el.getAttribute('data-i'), 1); renderSetup(); return; }
     if (act === 'addPlayer') { if (setupPlayers.length < 6) setupPlayers.push({ name: '玩家' + (setupPlayers.length + 1), isBot: false }); renderSetup(); return; }
     if (act === 'startGame') { startGame(); return; }
-    if (act === 'resumeGame') { var sv = readSave(); if (sv) { state = sv.state; setupPlayers = sv.setupPlayers || setupPlayers; dreamQueue = sv.dreamQueue || []; ui.busy = false; ui.anim = null; render(); if (state && !state.over && state.players[state.cur].isBot) scheduleAI(); } return; }
+    if (act === 'resumeGame') { var sv = readSave(); if (sv) { state = sv.state; setupPlayers = sv.setupPlayers || setupPlayers; dreamQueue = sv.dreamQueue || []; ui.busy = false; ui.anim = null; ui.aiPaused = !!(state && !state.over && state.pending && state.players[state.cur].isBot && !state.pending.humanChoice); render(); if (state && !state.over && state.players[state.cur].isBot && !ui.aiPaused) scheduleAI(); } return; }
 
     if (!state) return;
+
+    if (act === 'continueAI') { if (!ui.aiPaused) return; ui.aiPaused = false; scheduleAI(0); return; }
 
     if (act === 'pickDream') { pickDream(el.getAttribute('data-id')); return; }
     if (act === 'randomDream') { pickDream(D.dreams[Math.floor(Math.random() * D.dreams.length)].id); return; }
@@ -638,7 +673,7 @@
     if (act === 'showRules') { ui.modal = { kind: 'rules' }; render(); return; }
     if (act === 'closeModal') { ui.modal = null; render(); return; }
     if (act === 'openStatement') { ui.statementPid = +el.getAttribute('data-pid') || state.cur; ui.modal = { kind: 'statement' }; render(); return; }
-    if (act === 'restart') { if (state && !state.over && !window.confirm('当前这局还没结束，确定重新开始吗？')) return; state = null; dreamQueue = []; ui.modal = null; ui.busy = false; clearSave(); renderSetup(); return; }
+    if (act === 'restart') { if (state && !state.over && !window.confirm('当前这局还没结束，确定重新开始吗？')) return; state = null; dreamQueue = []; ui.modal = null; ui.busy = false; ui.aiPaused = false; clearSave(); renderSetup(); return; }
     if (act === 'toggleLogFilter') { ui.logOnlyAI = !ui.logOnlyAI; render(); return; }
     if (act === 'openLoan') { ui.modal = { kind: 'loan' }; render(); return; }
     if (act === 'openRepay') { ui.modal = { kind: 'repay' }; render(); return; }
@@ -665,14 +700,14 @@
     if (act === 'doSell') {
       var ids = [];
       Array.prototype.forEach.call(document.querySelectorAll('[data-sell]'), function (cb) { if (cb.checked) ids.push(cb.getAttribute('data-sell')); });
-      G.resolveMarket(state, { sellIds: ids }); save(); render(); return;
+      G.resolveMarket(state, { sellIds: ids }); afterModalStep(); return;
     }
-    if (act === 'marketSkip') { G.resolveMarket(state, {}); save(); render(); return; }
-    if (act === 'stockSellSkip') { G.resolveStockSell(state, {}); save(); render(); return; }
+    if (act === 'marketSkip') { G.resolveMarket(state, {}); afterModalStep(); return; }
+    if (act === 'stockSellSkip') { G.resolveStockSell(state, {}); afterModalStep(); return; }
     if (act === 'doStockSell') {
       var sids = [];
       Array.prototype.forEach.call(document.querySelectorAll('[data-stocksell]'), function (cb) { if (cb.checked) sids.push(cb.getAttribute('data-stocksell')); });
-      G.resolveStockSell(state, { sellIds: sids }); save(); render(); return;
+      G.resolveStockSell(state, { sellIds: sids }); afterModalStep(); return;
     }
     if (act === 'doDoodad') { var dopt = el.getAttribute('data-opt'); G.resolveDoodad(state, dopt === 'credit' ? { credit: true } : dopt === 'finance' ? { finance: true } : {}); save(); render(); return; }
     if (act === 'doCharity') { G.resolveCharity(state, el.getAttribute('data-yes') === '1'); save(); render(); return; }

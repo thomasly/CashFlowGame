@@ -31,6 +31,58 @@
     if (state.log.length > 600) state.log.splice(0, state.log.length - 600);
   }
 
+  /* 把卡面全文（名称以外）压成一条可直接写进对局记录的内容 */
+  function cardSummary(card) {
+    if (!card) return '';
+    var p = [];
+    if (card.i !== undefined && card.type === 'business') {
+      // 快车道企业格
+      p.push('总价 ' + money(card.cost));
+      if (card.special) {
+        p.push(card.note || '');
+        if (card.special.kind === 'rollCF') p.push('成功概率 ' + Math.round((7 - card.special.min) / 6 * 100) + '%（掷 1 骰 ≥' + card.special.min + '）');
+        else if (card.special.kind === 'ipo') p.push('成功概率 ' + Math.round((7 - card.special.min) / 6 * 100) + '%（掷 1 骰 ≥' + card.special.min + '）');
+      } else {
+        p.push('月现金流 +' + money(card.cf), 'ROI ' + (card.roi || '—'));
+      }
+      return p.join(' · ');
+    }
+    if (card.i !== undefined && card.type === 'dream') {
+      var dd = dreamById(card.dreamId);
+      return dd ? ('梦想「' + dd.name + '」 · ' + dd.desc) : '';
+    }
+    if (card.type === 'realEstate' || card.type === 'business') {
+      p.push('总成本 ' + money(card.cost), '首期支付 ' + money(card.down), '抵押贷款 ' + money(card.mortgage || 0),
+        '月现金流 ' + (card.cf >= 0 ? '+' : '-') + money(Math.abs(card.cf)));
+    } else if (card.type === 'stock') {
+      p.push('代码 ' + card.symbol, '今日价 ' + money(card.price),
+        '股息 ' + (card.dividend ? money(card.dividend) + '/月' : '无'),
+        '价格区间 ' + money(card.lo || 0) + ' – ' + money(card.hi || 0));
+    } else if (card.type === 'stockSplit') {
+      p.push(card.symbol + (card.ratio > 1 ? ' 拆股 1:' + card.ratio : ' 合股 1:2'));
+    } else if (card.type === 'gold') {
+      p.push(card.count + ' 枚金币', '总价 ' + money(card.cost));
+    } else if (card.type === 'startup') {
+      p.push((card.subtype === 'widget' ? 'Widget 小工具' : '软件') + '公司', '投入 ' + money(card.cost));
+    } else if (card.type === 'land') {
+      p.push(card.acres + ' 英亩土地', '总价 ' + money(card.cost));
+    } else if (card.type === 'privateLoan') {
+      p.push('借出 ' + money(card.cost), '承诺还款 ' + money(card.payout || 0));
+    } else if (card.type === 'damage') {
+      p.push('事件：拥有出租房产时支付 ' + money(card.cost));
+    } else if (card.kind === 'buyer' || card.kind === 'damage' || card.kind === 'inflation' || card.kind === 'improve' || card.kind === 'lpSold') {
+      p.push(card.desc || '');
+      if (card.rule) p.push(card.rule);
+      if (card.instr) p.push(card.instr);
+    } else if (card.id && /^D\d+$/.test(card.id)) {
+      p.push('金额 ' + money(card.cost), card.nameCn || '');
+    }
+    var mk = card.kind === 'buyer' || card.kind === 'damage' || card.kind === 'inflation' || card.kind === 'improve' || card.kind === 'lpSold';
+    if (card.desc && !mk) p.push('“' + card.desc + '”');
+    if (card.note && card.id && !/^D\d+$/.test(card.id)) p.push(card.note);
+    return p.filter(function (x) { return !!x; }).join(' · ');
+  }
+
   /* ------------------------------ 派生值 ------------------------------ */
   function totalIncome(p) { return p.salary + p.passive.interest + p.passive.dividend + p.passive.realEstate + p.passive.business; }
   function totalExpenses(p) {
@@ -253,8 +305,20 @@
     switch (space.type) {
       case 'payday': state.phase = 'end'; break;
       case 'opportunity': state.pending = { type: 'dealChoice' }; state.phase = 'dealChoice'; break;
-      case 'market': state.pending = { type: 'market', card: drawCard(state, 'market') }; state.phase = 'market'; break;
-      case 'doodad': state.pending = { type: 'doodad', card: drawCard(state, 'doodad') }; state.phase = 'doodad'; break;
+      case 'market': {
+        var mcard = drawCard(state, 'market');
+        log(state, 'card', '🃏 ' + p.name + ' 抽到「市场风云卡 · ' + mcard.name + '」', cardSummary(mcard));
+        state.pending = { type: 'market', card: mcard };
+        state.phase = 'market';
+        break;
+      }
+      case 'doodad': {
+        var dcard = drawCard(state, 'doodad');
+        log(state, 'card', '🃏 ' + p.name + ' 抽到「额外支出卡 · ' + (dcard.nameCn || dcard.name) + '」', cardSummary(dcard));
+        state.pending = { type: 'doodad', card: dcard };
+        state.phase = 'doodad';
+        break;
+      }
       case 'charity':
         state.pending = { type: 'charity', amount: Math.round(totalIncome(p) * 0.1) };
         state.phase = 'charity';
@@ -292,6 +356,8 @@
   function chooseDeal(state, deck) {
     if (state.phase !== 'dealChoice' || (deck !== 'small' && deck !== 'big')) return null;
     var card = drawCard(state, deck);
+    var p = state.players[state.cur];
+    log(state, 'card', '🃏 ' + p.name + ' 抽到「' + (deck === 'small' ? '小生意卡' : '大买卖卡') + ' · ' + card.name + '」', cardSummary(card));
     state.pending = { type: 'deal', deck: deck, card: card };
     state.phase = 'deal';
     return card;
@@ -422,6 +488,7 @@
       log(state, 'sell', p.name + ' 按 $' + fmt(card.price) + ' 卖出 ' + a.shares + ' 股「' + a.name + '」');
       p.assets.splice(p.assets.indexOf(a), 1);
     }
+    if (opt && opt.keepOpen) { state.pending.humanChoice = true; state.phase = 'stockSell'; return; }
     state.pending = null;
     state.phase = 'end';
   }
@@ -527,6 +594,7 @@
         }
       }
     }
+    if (opt.keepOpen) { state.pending.humanChoice = true; state.phase = 'market'; return; }
     state.pending = null;
     state.phase = 'end';
   }
@@ -633,6 +701,7 @@
           log(state, 'event', '「' + s.name + '」已被 ' + state.players[state.ftTaken[p.ftPos]].name + ' 买走，此格无机会');
           state.phase = 'end'; break;
         }
+        log(state, 'card', '🏭 ' + p.name + ' 来到「' + s.name + '」', cardSummary(s));
         state.pending = { type: 'ftBusiness', space: s, idx: p.ftPos }; state.phase = 'ftBusiness'; break;
       case 'dream': {
         var owner = null;
@@ -642,6 +711,8 @@
           log(state, 'event', p.name + ' 踩到 ' + owner.name + ' 的梦想 → 其梦想价格 +$150,000，现在 ' + money(dreamPrice(state, s.dreamId)));
           state.phase = 'end';
         } else if (owner && owner.id === p.id) {
+          var sd = dreamById(s.dreamId);
+          log(state, 'card', '✦ ' + p.name + ' 踩到自己的梦想「' + (sd ? sd.name : '') + '」', sd ? (sd.desc + ' · 需要 ' + money(dreamPrice(state, s.dreamId))) : '');
           state.pending = { type: 'ftDream', dreamId: s.dreamId, price: dreamPrice(state, s.dreamId) };
           state.phase = 'ftDream';
         } else state.phase = 'end';

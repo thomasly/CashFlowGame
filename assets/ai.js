@@ -227,12 +227,17 @@
 
     if (state.phase === 'stockSell') {
       var sc = state.pending.card;
-      var el2 = G.stockSellEligible(state, sc), ids2 = [], lines2 = [];
+      var el2 = G.stockSellEligible(state, sc), ids2 = [], lines2 = [], human2 = false;
       for (var k2 = 0; k2 < el2.length; k2++) {
-        var ee = el2[k2], aa = ee.asset;
+        var ee = el2[k2], aa = ee.asset, own2 = state.players[ee.pid];
+        if (!own2.isBot) { human2 = true; continue; }   // 人类自己的股份由人类自己决定
         var doSell = sc.price > (aa.price || 0);
         if (doSell) ids2.push(ee.pid + ':' + aa.id);
-        lines2.push(state.players[ee.pid].name + ' ' + aa.shares + ' 股：成本 $' + (aa.price || 0) + ' → 今日 $' + sc.price + (doSell ? ' 卖' : ' 不卖'));
+        lines2.push(own2.name + ' ' + aa.shares + ' 股：成本 $' + (aa.price || 0) + ' → 今日 $' + sc.price + (doSell ? ' 卖' : ' 不卖'));
+      }
+      if (human2) {
+        G.resolveStockSell(state, { sellIds: ids2, keepOpen: true });
+        return say(state, p, '股票机会卡「' + sc.name + '」：机器人已结算，等你决定是否按 $' + sc.price + ' 卖出', lines2.join('；') || '机器人没有符合条件股份');
       }
       G.resolveStockSell(state, { sellIds: ids2 });
       return say(state, p, '股票机会卡「' + sc.name + '」的全体卖出窗口：' + (ids2.length ? '卖出 ' + ids2.length + ' 项' : '无人卖'), lines2.join('；') || '无人持有');
@@ -241,9 +246,20 @@
     if (state.phase === 'market') {
       var mc = state.pending.card;
       if (mc.kind === 'buyer') {
-        var res = allEligibleForAi(state, mc);
-        G.resolveMarket(state, { sellIds: res.ids });
-        return say(state, p, '市场风云「' + mc.name + '」：' + (res.ids.length ? '卖出 ' + res.ids.length + ' 项' : '不卖'), res.lines.join('；') || '无人有符合条件的资产');
+        var eligM = G.marketEligible(state, mc), idsM = [], linesM = [], humanM = false;
+        for (var km = 0; km < eligM.length; km++) {
+          var em = eligM[km], am = em.asset, ownm = state.players[em.pid];
+          if (!ownm.isBot) { humanM = true; continue; }   // 人类自己的资产由人类自己决定
+          var rm = evalSell(state, mc, em.pid, am);
+          if (rm.sell) idsM.push(em.pid + ':' + am.id);
+          linesM.push(ownm.name + '·' + am.name + '：' + rm.reason);
+        }
+        if (humanM) {
+          G.resolveMarket(state, { sellIds: idsM, keepOpen: true });
+          return say(state, p, '市场风云「' + mc.name + '」：机器人已结算，等你决定是否卖出', linesM.join('；') || '机器人没有符合条件的资产');
+        }
+        G.resolveMarket(state, { sellIds: idsM });
+        return say(state, p, '市场风云「' + mc.name + '」：' + (idsM.length ? '卖出 ' + idsM.length + ' 项' : '不卖'), linesM.join('；') || '无人有符合条件的资产');
       }
       G.resolveMarket(state, {});
       return say(state, p, '市场风云「' + mc.name + '」：结算', mc.desc || '');

@@ -25,6 +25,8 @@ let clicks=0;
 for(let step=0; step<5000; step++) {
   const st=JSON.parse(await ev(`JSON.stringify({phase:window.__cfState?window.__cfState.phase:'none', cur:window.__cfState?window.__cfState.cur:-1, over:window.__cfState?window.__cfState.over:false, winner:window.__cfState?window.__cfState.winner:null, round:window.__cfState?window.__cfState.round:0, busy:!!document.querySelector('.center-wait'), modal:!!document.querySelector('.overlay')})`));
   if(st.over) break;
+  const paused = await ev(`!!document.querySelector('.ai-readbar [data-act="continueAI"]')`);
+  if(paused) { await ev(`document.querySelector('.ai-readbar [data-act="continueAI"]').click()`); clicks++; await sleep(120); continue; }
   if(st.modal) {
     const r=await ev(`(() => {
       const m=document.querySelector('.overlay'); if(!m) return 'none';

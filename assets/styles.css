@@ -202,7 +202,9 @@ em { font-style: normal; color: var(--gold2); }
 .log-item { padding: 1px 0; color: #c7d3d8; }
 .log-ai { background: rgba(232, 195, 106, .08); border-left: 2px solid var(--gold); padding: 4px 6px; border-radius: 0 5px 5px 0; margin: 3px 0; }
 .log-ai .log-text { color: #f1dfb0; font-weight: 650; }
-.log-detail { font-size: 9.5px; color: #8fa4b0; margin-top: 1px; }
+.log-card { background: rgba(127, 197, 236, .07); border-left: 2px solid #6fb9dd; padding: 4px 6px; border-radius: 0 5px 5px 0; margin: 3px 0; }
+.log-card .log-text { color: #bfe3f4; font-weight: 650; }
+.log-detail { font-size: 9.5px; color: #8fa4b0; margin-top: 1px; white-space: pre-line; line-height: 1.5; }
 .log-win { color: #ffe59c; font-weight: 800; }
 .log-dice { color: #a9d7f3; }
 .log-money { color: #c8e0bd; }
@@ -306,3 +308,23 @@ em { font-style: normal; color: var(--gold2); }
 }
 
 .startmark { color: #c7a85f; border-left: 1px solid rgba(232,195,106,.35); padding-left: 8px; }
+
+/* ------------------------------ AI 抽卡暂停阅读 ------------------------------ */
+.overlay.botview .modal { pointer-events: none; }
+.overlay.botview .modal .modalfoot,
+.overlay.botview .modal .dealchoice,
+.overlay.botview .modal .loanrow { display: none !important; }
+.overlay.botview .modal { border-color: rgba(232, 195, 106, .6); box-shadow: 0 0 0 1px rgba(232,195,106,.18), 0 26px 80px rgba(0, 0, 0, .55); }
+.ai-readbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 140; width: min(760px, calc(100vw - 24px));
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 10px 14px; border-radius: 16px; border: 1px solid rgba(232, 195, 106, .62);
+  background: linear-gradient(135deg, #2f3b3f, #12212c); box-shadow: 0 18px 50px rgba(0, 0, 0, .5); }
+.ai-readbar .air-copy { min-width: 0; line-height: 1.45; }
+.ai-readbar .air-copy b { display: block; color: #f2d489; font-size: 12px; }
+.ai-readbar .air-copy span { display: block; color: #b4c5ce; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-readbar .btn { flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .ai-readbar { bottom: 10px; flex-wrap: wrap; padding: 8px 10px; }
+  .ai-readbar .air-copy { flex: 1 1 100%; }
+  .ai-readbar .btn { width: 100%; }
+}

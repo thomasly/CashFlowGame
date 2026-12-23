@@ -165,6 +165,37 @@ function fresh(n = 2, seed = 7) {
 }
 /* 10. AI 全流程 & 日志 */
 {
+  /* AI 抽到市场风云时，只能替机器人自己决定；人类的资产必须停下来问人类 */
+  const st = G.newGame({ players: [{ name: 'H', isBot: false }, { name: 'B', isBot: true }], seed: 1 });
+  st.cur = 1;
+  st.players[0].assets.push({ id: 1, kind: 'realEstate', name: '2室1厅', cls: '2br', units: 1, cost: 40000, down: 5000, mortgage: 35000, cf: 220 });
+  st.players[1].assets.push({ id: 1, kind: 'realEstate', name: '2室1厅', cls: '2br', units: 1, cost: 40000, down: 5000, mortgage: 35000, cf: 220 });
+  st.players[0].passive.realEstate = 220; st.players[1].passive.realEstate = 220;
+  const card = D.market.find((c) => c.kind === 'buyer' && c.target === '2br');
+  st.phase = 'market'; st.pending = { type: 'market', card };
+  AI.act(st);
+  ok(st.pending && st.pending.humanChoice === true, 'AI 的市场风云不会擅自卖掉人类资产 → 停下来等人类');
+  eq(st.players[0].assets.length, 1, '人类资产还在');
+  eq(st.players[1].assets.length, 0, 'AI 自己的那项已按它的规则结算');
+  st.phase = 'market'; st.pending = { type: 'market', card, humanChoice: true };
+  G.resolveMarket(st, { sellIds: ['0:1'] });
+  eq(st.players[0].assets.length, 0, '人类确认后才卖掉');
+  ok(st.log.some((l) => l.kind === 'ai' && /等你决定/.test(l.text)), 'AI 决策里写明“等人类决定”');
+}
+{
+  /* 抽到的卡要写进对局记录，含具体数值与说明 */
+  let cardLog = null;
+  for (let seed = 1; seed < 200; seed++) {
+    const st0 = fresh(1, seed);
+    st0.phase = 'dealChoice';
+    G.chooseDeal(st0, 'small');
+    if (st0.pending.card.type === 'realEstate') { cardLog = st0.log.filter((l) => l.kind === 'card').pop(); break; }
+  }
+  ok(cardLog && cardLog.detail && cardLog.detail.length > 10, '抽卡日志有完整细节');
+  ok(cardLog && /小生意卡 ·/.test(cardLog.text) && /总成本/.test(cardLog.detail) && /首期支付/.test(cardLog.detail), '抽卡日志含卡面数值');
+}
+/* 11. AI 全流程 & 日志 */
+{
   const st = G.newGame({ players: [{ name: 'A', isBot: true }, { name: 'B', isBot: true }, { name: 'C', isBot: true }], seed: 42 });
   st.players.forEach((p, i) => p.dream = D.dreams[i].id);
   let steps = 0;
