@@ -9,10 +9,19 @@
 
   var SAVE_KEY = 'cashflow101-fresh-v1';
   var SPEED_KEY = 'cashflow101-speed';
+  var ONLINE = !!window.CF_NET_MODE;
+  var ONLINE_NAME_KEY = 'cashflow101-online-name';
+  var ONLINE_TOKEN_PREFIX = 'cashflow101-online-token-';
+  var PLAYER_COLORS = ['#e4585b', '#4f9de8', '#57c785', '#e8b04a', '#b07ce8', '#3fc4c9'];
 
   var state = null;            // 引擎 state
   var setupPlayers = [{ name: '你', isBot: false }];
   var dreamQueue = [];         // 等待选梦想的人类玩家 id
+  var online = {
+    code: '', token: '', name: '', joinCode: '',
+    room: null, me: null, reaction: null, dreamQueue: [],
+    es: null, connected: false, pending: false, loading: false, error: ''
+  };
   var ui = {
     busy: false,
     anim: null,                // { pid, path, idx, fast }
@@ -36,7 +45,7 @@
 
   /* ----------------------------- 存档 ----------------------------- */
   function save() {
-    if (!state) return;
+    if (ONLINE || !state) return;
     try { localStorage.setItem(SAVE_KEY, JSON.stringify({ state: state, setupPlayers: setupPlayers, dreamQueue: dreamQueue })); } catch (e) {}
   }
   function readSave() {
@@ -113,17 +122,18 @@
       var icon = t === 'dream' ? '✦' : t === 'business' ? '▣' : t === 'cashflow_day' ? '◈' : t === 'charity' ? '♥' : (t === 'taxAudit' || t === 'divorce' || t === 'lawsuit') ? '⚠' : '';
       var tip = fastTip(s);
       var taken = t === 'business' && state.ftTaken[i] !== undefined ? ' taken' : '';
-      cells.push('<div class="cell ftcell ' + FT_CLASS[t] + taken + '" data-ft="' + i + '" style="grid-row:' + c[0] + ';grid-column:' + c[1] + '" title="' + esc(tip) + '">' +
+      cells.push('<div class="cell ftcell ' + FT_CLASS[t] + taken + '" data-ft="' + i + '" style="grid-row:' + c[0] + ';grid-column:' + c[1] + '" aria-label="' + esc(tip) + '">' +
         '<span class="cell-num">' + (i + 1) + '</span><span class="cell-ico">' + icon + '</span><span class="cell-label">' + esc(label) + '</span>' +
         '<span class="toks">' + tokensAt(i, true) + '</span></div>');
     }
     for (var j = 0; j < 24; j++) {
       var rs = D.ratRace[j], cc = innerCoord(j);
-      cells.push('<div class="cell ratcell ' + RAT_CLASS[rs.type] + '" data-rat="' + j + '" style="grid-row:' + cc[0] + ';grid-column:' + cc[1] + '" title="' + esc(ratTip(rs)) + '">' +
+      cells.push('<div class="cell ratcell ' + RAT_CLASS[rs.type] + '" data-rat="' + j + '" style="grid-row:' + cc[0] + ';grid-column:' + cc[1] + '" aria-label="' + esc(ratTip(rs)) + '">' +
         '<span class="cell-num">' + (j + 1) + '</span><span class="cell-ico">' + RAT_ICON[rs.type] + '</span><span class="cell-label">' + esc(rs.label) + '</span>' +
         '<span class="toks">' + tokensAt(j, false) + '</span></div>');
     }
-    cells.push('<div class="board-center" style="grid-row:5 / span 5;grid-column:5 / span 5">' + centerHTML() + '</div>');
+    var centerClass = 'board-center' + (state.players[state.cur].stage === 'fast-track' ? ' fast-center' : '');
+    cells.push('<div class="' + centerClass + '" style="grid-row:5 / span 5;grid-column:5 / span 5">' + centerHTML() + '</div>');
     return '<div class="board" role="grid" aria-label="CASHFLOW 101 棋盘：外圈快车道 48 格，内圈老鼠赛跑 24 格">' + cells.join('') + '</div>';
   }
 
@@ -142,6 +152,232 @@
     return m[s.type] || s.label;
   }
 
+  /* ----------------------------- 格子说明气泡 ----------------------------- */
+  var TIP_RAT_RULES = {
+    opportunity: [
+      '停在机会格时，在「小生意」和「大买卖」中二选一抽一张卡，再按卡面决定买入或放弃。',
+      '小生意门槛较低；大买卖通常涉及更大的房产或企业。若抽到股票机会卡，抽卡者可以买入，其他持有该股票的人也可以按今日价卖出。'
+    ],
+    doodad: [
+      '停在额外支出格，抽一张「额外支出卡」，按卡面金额立即支付。',
+      '若卡面提供信用卡或分期选项，可以改选对应付款方式：「买大屏电视」可刷信用卡（信用卡负债 +$4,000，每月多付 $120）；「买新游艇」可首付 $1,000 + 游艇贷款 $17,000（每月多付 $340）。'
+    ],
+    payday: [
+      '停在或经过银行结算日时，领取一个月的月现金流（总收入 − 总支出）。',
+      '月现金流为负时改为支付相应金额；一次移动中每经过或停在银行结算日一次，结算一次。'
+    ],
+    market: [
+      '停在市场风云格，抽一张市场风云卡并公开执行。',
+      '当卡面求购某种资产时，所有符合条件的玩家都可以按卡面价格卖出，不只是抽卡者；也可以选择不卖。租客损坏、通货膨胀、企业业绩提升、有限合伙被收购等情形，按卡面自动结算。'
+    ],
+    charity: [
+      '停在慈善事业格：可选择捐出当前总收入的 10%，之后 3 轮可以掷 2 粒骰子。',
+      '不捐则本格无事发生。'
+    ],
+    baby: [
+      '停在生孩子格：如果还没有 3 个孩子，就增加 1 个孩子，每月总支出增加你职业卡上的「每个孩子支出」。',
+      '最多 3 个孩子；已经有 3 个孩子时，再停在孩子格不再增加。'
+    ],
+    downsized: [
+      '停在失业格：立即支付当前总支出，并停赛 2 轮。',
+      '如果现金不够，会自动向银行借入 $1,000 的整数倍（月息 10%）；已有的慈善双骰次数同时清零。'
+    ]
+  };
+  var TIP_FAST_RULES = {
+    cashflow_day: [
+      '停在或经过「月现金流量日」时，领取当前的「现金流量日」收入。',
+      '当前收入 = 进入快车道时的初始「现金流量日」收入 + 之后买下的企业每月带来的现金流。一次移动中每经过或停在现金流量日一次，领取一次。'
+    ],
+    charity: [
+      '快车道慈善事业：可选择捐出 $100,000。',
+      '捐款后，之后每个回合都可以自由选择掷 1、2 或 3 粒骰子；不捐则本格无事发生。'
+    ],
+    taxAudit: [
+      '停在税务审计格：立即支付手头现金的一半（向下取整）。'
+    ],
+    lawsuit: [
+      '停在官司格：立即支付手头现金的一半（向下取整）。'
+    ],
+    divorce: [
+      '停在离婚格：立即失去全部现金。'
+    ]
+  };
+  var TIP_FAST_TITLES = {
+    cashflow_day: '现金日（月现金流量日）',
+    charity: '慈善事业',
+    taxAudit: '税务审计',
+    lawsuit: '官司',
+    divorce: '离婚'
+  };
+  var tipPop = null, tipCell = null, tipKey = null;
+
+  function buildCellTip(cell) {
+    var tip = { kicker: '', title: '', sub: '', badges: [], facts: [], sections: [] };
+    if (cell.hasAttribute('data-rat')) {
+      var i = +cell.getAttribute('data-rat'), rs = D.ratRace[i];
+      tip.kicker = '老鼠赛跑 · 第 ' + (i + 1) + ' 格';
+      tip.title = rs.label;
+      tip.sections.push({ label: '规则', paras: TIP_RAT_RULES[rs.type] || ['这个格子的规则说明暂缺。'] });
+      return tip;
+    }
+    var j = +cell.getAttribute('data-ft'), s = D.fastTrack[j];
+    tip.kicker = '快车道 · 第 ' + (j + 1) + ' 格';
+    if (s.type === 'business') {
+      var takenId = state.ftTaken ? state.ftTaken[j] : undefined;
+      var owner = takenId === undefined ? null : state.players[takenId];
+      tip.title = s.name;
+      tip.sub = s.en || '';
+      tip.badges = ['企业投资', owner ? '已被 ' + owner.name + ' 买走' : '尚未被买走'];
+      if (s.special && s.special.kind === 'ipo') {
+        tip.facts = [
+          ['投入', money(s.cost)],
+          ['成功回报', money(s.special.cash)],
+          ['成功概率', Math.round((7 - s.special.min) / 6 * 100) + '%']
+        ];
+      } else if (s.special) {
+        tip.facts = [
+          ['总价', money(s.cost)],
+          ['成功月现金流', '+' + money(s.special.cf)],
+          ['成功概率', Math.round((7 - s.special.min) / 6 * 100) + '%']
+        ];
+      } else {
+        tip.facts = [
+          ['总价', money(s.cost)],
+          ['月现金流', '+' + money(s.cf)],
+          ['年化 ROI', s.roi || '—']
+        ];
+      }
+      tip.sections.push({ label: '规则', paras: [
+        '停在尚未被买走的企业格，可以按总价全款买下；快车道不能向银行贷款。',
+        '买下后，企业带来的月现金流会计入你的「现金流量日」收入。每个企业只能被一名玩家买下；已被买走的格子再次踩到不会触发购买。'
+      ] });
+      var effect = String(s.note || '').replace(/[；;]+$/, '');
+      var detail;
+      if (s.special && s.special.kind === 'ipo') detail = '「' + s.name + '」是股票 IPO 投资：' + effect + '。';
+      else if (s.special) detail = '「' + s.name + '」需要掷骰决定收益：' + effect + '。';
+      else detail = '「' + s.name + '」是一项企业投资：总价 ' + money(s.cost) + '，买下后每月现金流 +' + money(s.cf) + '，年化 ROI ' + (s.roi || '—') + '。';
+      tip.sections.push({ label: '具体内容', paras: [detail] });
+      return tip;
+    }
+    if (s.type === 'dream') {
+      var d = G.dreamById(s.dreamId) || { name: '未知梦想', en: '', desc: '', cost: 0, id: s.dreamId };
+      var price = G.dreamPrice(state, s.dreamId);
+      var owners = [];
+      for (var k = 0; k < state.players.length; k++) if (state.players[k].dream === s.dreamId) owners.push(state.players[k].name);
+      tip.title = d.name;
+      tip.sub = d.en || '';
+      tip.badges = price > d.cost ? ['梦想', '价格已上涨'] : ['梦想'];
+      tip.facts = [
+        ['当前价格', money(price)],
+        ['梦想归属', owners.length ? owners.join('、') : '未认领']
+      ];
+      tip.sections.push({ label: '规则', paras: [
+        '这是快车道的梦想格。每位玩家开局会选定一个梦想；停在属于自己的梦想格，可以支付当前价格买下它并立即获胜。',
+        '停在别人的梦想格，对方的梦想价格 +$150,000；如果还没有人选这个梦想，则不触发效果。买梦想不能贷款，现金不足时无法买下。'
+      ] });
+      if (d.desc) tip.sections.push({ label: '梦想介绍（卡面原文）', paras: [d.desc] });
+      return tip;
+    }
+    tip.title = TIP_FAST_TITLES[s.type] || s.type;
+    tip.sections.push({ label: '规则', paras: TIP_FAST_RULES[s.type] || ['这个格子的规则说明暂缺。'] });
+    return tip;
+  }
+
+  function tipPopoverHTML(tip) {
+    var h = '<div class="cell-pop-kicker">' + esc(tip.kicker) + '</div>' +
+      '<div class="cell-pop-title">' + esc(tip.title) + '</div>';
+    if (tip.sub) h += '<div class="cell-pop-sub">' + esc(tip.sub) + '</div>';
+    if (tip.badges.length) h += '<div class="cell-pop-badges">' + tip.badges.map(function (b) { return '<span class="cell-pop-badge">' + esc(b) + '</span>'; }).join('') + '</div>';
+    if (tip.facts.length) h += '<div class="cell-pop-facts">' + tip.facts.map(function (f) {
+      return '<div class="cell-pop-fact"><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>';
+    }).join('') + '</div>';
+    for (var i = 0; i < tip.sections.length; i++) {
+      var sec = tip.sections[i];
+      h += '<div class="cell-pop-section"><div class="cell-pop-label">' + esc(sec.label) + '</div>' +
+        sec.paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') + '</div>';
+    }
+    return h;
+  }
+
+  function positionCellPopover(cell) {
+    if (!tipPop || !tipCell) return;
+    var margin = 10, gap = 12;
+    var r = cell.getBoundingClientRect();
+    var vw = document.documentElement.clientWidth || window.innerWidth;
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    var bar = document.querySelector('.topbar');
+    var safeTop = margin;
+    if (bar) { var br = bar.getBoundingClientRect(); if (br.bottom > 0) safeTop = Math.max(margin, br.bottom + 8); }
+    tipPop.style.maxHeight = Math.max(180, vh - safeTop - margin) + 'px';
+    var pw = tipPop.offsetWidth, ph = tipPop.offsetHeight;
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    var centeredLeft = Math.max(margin, Math.min(vw - margin - pw, cx - pw / 2));
+    var sideTop = Math.max(safeTop, Math.min(vh - margin - ph, cy - ph / 2));
+    var above = r.top - gap - ph, below = r.bottom + gap;
+    var left = centeredLeft, top = above, placement = 'above';
+    if (above >= safeTop) {
+      placement = 'above'; top = above;
+    } else if (below + ph <= vh - margin) {
+      placement = 'below'; top = below;
+    } else if (r.right + gap + pw <= vw - margin) {
+      placement = 'right'; left = r.right + gap; top = sideTop;
+    } else if (r.left - gap - pw >= margin) {
+      placement = 'left'; left = r.left - gap - pw; top = sideTop;
+    } else {
+      // 屏幕太小、四周都放不下时，选择空间较大的一侧，并限制气泡高度让内容在气泡内滚动。
+      var roomAbove = r.top - safeTop - gap, roomBelow = vh - margin - r.bottom - gap;
+      if (roomBelow >= roomAbove) {
+        placement = 'below';
+        tipPop.style.maxHeight = Math.max(120, Math.min(ph, roomBelow)) + 'px';
+        ph = tipPop.offsetHeight;
+        top = r.bottom + gap;
+      } else {
+        placement = 'above';
+        tipPop.style.maxHeight = Math.max(120, Math.min(ph, roomAbove)) + 'px';
+        ph = tipPop.offsetHeight;
+        top = r.top - gap - ph;
+      }
+    }
+    if (top + ph > vh - margin) top = vh - margin - ph;
+    if (top < safeTop) top = safeTop;
+    tipPop.style.left = Math.round(left + window.scrollX) + 'px';
+    tipPop.style.top = Math.round(top + window.scrollY) + 'px';
+    tipPop.style.setProperty('--arrow-left', Math.round(Math.max(16, Math.min(pw - 16, cx - left))) + 'px');
+    tipPop.style.setProperty('--arrow-top', Math.round(Math.max(16, Math.min(ph - 16, cy - top))) + 'px');
+    tipPop.setAttribute('data-placement', placement);
+  }
+
+  function showCellPopover(cell) {
+    closeCellPopover();
+    var tip = buildCellTip(cell);
+    tipCell = cell;
+    tipKey = cell.hasAttribute('data-rat') ? '.board .cell[data-rat="' + cell.getAttribute('data-rat') + '"]' : '.board .cell[data-ft="' + cell.getAttribute('data-ft') + '"]';
+    tipPop = document.createElement('div');
+    tipPop.className = 'cell-tip-popover';
+    tipPop.id = 'cellTipPopover';
+    tipPop.setAttribute('role', 'dialog');
+    tipPop.setAttribute('aria-label', '格子说明');
+    tipPop.innerHTML = '<button type="button" class="cell-pop-close" aria-label="关闭说明">×</button>' +
+      '<div class="cell-tip-scroll">' + tipPopoverHTML(tip) + '</div>';
+    document.body.appendChild(tipPop);
+    cell.classList.add('cell-tip-open');
+    positionCellPopover(cell);
+  }
+
+  function closeCellPopover() {
+    var had = false;
+    if (tipPop) {
+      if (tipPop.parentNode) tipPop.parentNode.removeChild(tipPop);
+      tipPop = null; had = true;
+    }
+    if (tipCell) {
+      tipCell.classList.remove('cell-tip-open');
+      tipCell = null; had = true;
+    }
+    tipKey = null;
+    return had;
+  }
+
   /* ----------------------------- 中央面板 ----------------------------- */
   function diceHTML() {
     var faces = ui.diceFaces || state.dice;
@@ -153,11 +389,12 @@
     if (state.over) {
       var w = state.winner === null ? null : state.players[state.winner];
       return '<div class="center-kicker">GAME OVER</div><div class="center-big">' + (w ? '🏆 ' + esc(w.name) + ' 获胜' : '全员出局') + '</div>' +
-        '<button class="btn primary" data-act="restart">再来一局</button>';
+        (ONLINE ? '<div class="center-wait">等待房主开始下一局…</div>' : '<button class="btn primary" data-act="restart">再来一局</button>');
     }
     var p = state.players[state.cur];
+    var mine = !ONLINE || (online.me && p.id === online.me.pid);
     var h = '<div class="center-kicker">' + (p.stage === 'fast-track' ? 'FAST TRACK · 快车道' : 'RAT RACE · 老鼠赛跑') + '</div>';
-    h += '<div class="center-name" style="color:' + p.color + '">' + esc(p.name) + '<span class="center-sub">' + esc(p.career) + ' · ' + (p.isBot ? '机器人' : '你的回合') + '</span></div>';
+    h += '<div class="center-name" style="color:' + p.color + '">' + esc(p.name) + '<span class="center-sub">' + esc(p.career) + ' · ' + (p.isBot ? '机器人' : (mine ? '你的回合' : '等待操作')) + '</span></div>';
     h += '<div class="center-cash"><small>现金</small>' + money(p.cash) + '</div>';
     h += '<div class="center-stats"><span>月现金流 <b>' + (G.monthlyCashflow(p) >= 0 ? '+' : '') + money(G.monthlyCashflow(p)) + '</b></span>' +
       '<span>非工资 <b>' + money(G.passiveIncome(p)) + '</b></span><span>总支出 <b>' + money(G.totalExpenses(p)) + '</b></span></div>';
@@ -165,11 +402,13 @@
       h += '<div class="center-ft">现金流量日 <b>' + money(G.ftIncome(p)) + '</b> <span class="dim">目标 ' + money(p.ftInitial + 50000) + '</span></div>';
     }
     h += '<div class="center-dice">' + diceHTML() + '</div>';
-    if (ui.busy) {
-      h += '<div class="center-wait"><span class="dots"><i></i><i></i><i></i></span>' + (p.isBot ? '机器人正在行动…' : '正在处理…') + '</div>';
+    if (ui.busy || (ONLINE && online.pending)) {
+      h += '<div class="center-wait"><span class="dots"><i></i><i></i><i></i></span>' + (p.isBot ? '机器人正在行动…' : '正在同步…') + '</div>';
       return h;
     }
-    if (p.isBot) { h += '<div class="center-wait">' + (state.pending && state.pending.humanChoice ? '⏳ 已暂停 —— 等待你决定是否卖出' : (ui.aiPaused ? '⏸ 卡片已停住，看完后点底部「看完了，继续」' : '<span class="dots"><i></i><i></i><i></i></span>机器人正在思考…')) + '</div>'; return h; }
+    if (p.isBot) { h += '<div class="center-wait">' + (ui.aiPaused ? '⏸ 卡片已停住，看完后点底部「看完了，继续」' : '<span class="dots"><i></i><i></i><i></i></span>机器人正在思考…') + '</div>'; return h; }
+    if (ONLINE && !mine) { h += '<div class="center-wait">等待 ' + esc(p.name) + ' 行动…</div>'; return h; }
+    if (ONLINE && online.reaction) { h += '<div class="center-wait">请先处理弹窗中的卖出决定…</div>'; return h; }
     if (state.phase === 'roll') {
       if (p.stage === 'rat-race' && G.isQualified(p)) h += '<button class="btn gold enter" data-act="enterFastTrack">🚀 进入快车道</button>';
       var opts = G.diceChoices(state);
@@ -315,13 +554,19 @@
   function dreamPickHTML() {
     var pid = dreamQueue[0];
     var p = state.players[pid];
+    var onlineFoot = '';
+    if (ONLINE) {
+      onlineFoot = (online.me && online.me.isHost)
+        ? '<button class="btn ghost" data-act="onlineTerminate">终止本局，回大厅</button>'
+        : '<button class="btn ghost" data-act="netLeave">退出房间</button>';
+    }
     return '<div class="overlay"><div class="modal dreammodal" role="dialog" aria-modal="true">' +
       '<div class="modal-kicker">DREAM BOARD · 选择你的目标</div><h2>' + esc(p.name) + '，选择你的梦想</h2>' +
       '<p class="muted">把奶酪放在快车道的梦想格上。将来停在自己的梦想格并买下它，就赢下这场游戏。所有梦想 $150,000。</p>' +
       '<div class="dreamgrid">' + D.dreams.map(function (d) {
         return '<button class="dreambtn" data-act="pickDream" data-id="' + d.id + '"><b>' + esc(d.name) + '</b><span>' + money(d.cost) + '</span><small>' + esc(d.desc.slice(0, 46)) + (d.desc.length > 46 ? '…' : '') + '</small></button>';
       }).join('') + '</div>' +
-      '<div class="modalfoot"><button class="btn ghost" data-act="randomDream">随机选一个</button></div></div></div>';
+      '<div class="modalfoot"><button class="btn ghost" data-act="randomDream">随机选一个</button>' + onlineFoot + '</div></div></div>';
   }
 
   /* ----------------------------- 弹窗：待处理事项 ----------------------------- */
@@ -447,9 +692,19 @@
   /* ----------------------------- 总渲染 ----------------------------- */
   function render() {
     window.__cfState = state;
-    if (!state) { renderSetup(); return; }
-    if (dreamQueue.length) { app.innerHTML = dreamPickHTML(); return; }
+    if (!state) { closeCellPopover(); renderSetup(); return; }
+    if (dreamQueue.length) { closeCellPopover(); app.innerHTML = dreamPickHTML(); return; }
+    var keepTipKey = tipPop ? tipKey : null;
     app.innerHTML = gameHTML();
+    if (keepTipKey) {
+      var freshTipCell = app.querySelector(keepTipKey);
+      if (freshTipCell) {
+        if (tipCell) tipCell.classList.remove('cell-tip-open');
+        tipCell = freshTipCell;
+        tipCell.classList.add('cell-tip-open');
+        positionCellPopover(tipCell);
+      } else closeCellPopover();
+    }
     var ls = document.getElementById('logscroll');
     if (ls) ls.scrollTop = ls.scrollHeight;
   }
@@ -460,9 +715,10 @@
     h += '<header class="topbar"><div class="brand"><span class="brand-mark">C</span><div class="brand-text"><b>CASHFLOW <i>101</i></b><small>富爸爸 · 现金流</small></div></div>' +
       '<div class="turnbar"><span class="pill">第 ' + state.round + ' 轮</span><span>轮到</span><b style="color:' + p.color + '">' + esc(p.name) + '</b>' +
       (p.stage === 'fast-track' ? '<span class="pill fastpill">快车道</span>' : '<span class="pill ratpill">老鼠赛跑</span>') + '</div>' +
-      '<div class="topactions"><button class="btn tiny" data-act="cycleSpeed">节奏：' + (ui.speed >= 2 ? '快' : ui.speed <= 0.5 ? '慢' : '正常') + '</button>' +
+      '<div class="topactions">' + (ONLINE ? '<span class="pill roompill" id="netStatus"><i class="netdot"></i>房间 ' + esc(online.code) + '</span>' : '') +
+      '<button class="btn tiny" data-act="cycleSpeed">节奏：' + (ui.speed >= 2 ? '快' : ui.speed <= 0.5 ? '慢' : '正常') + '</button>' +
       '<button class="btn tiny" data-act="showRules">规则</button><button class="btn tiny" data-act="openStatement" data-pid="' + state.cur + '">记录卡</button>' +
-      '<button class="btn tiny" data-act="restart">重开</button></div></header>';
+      (ONLINE ? '' : '<button class="btn tiny" data-act="restart">重开</button>') + '</div></header>';
     h += '<div class="layout"><main class="boardarea"><div class="board-frame">' + boardHTML() + '</div>' +
       '<div class="legend"><span><i class="sw rt-opp"></i>机会</span><span><i class="sw rt-mkt"></i>市场风云</span><span><i class="sw rt-doo"></i>额外支出</span><span><i class="sw rt-pay"></i>银行结算日</span>' +
       '<span><i class="sw ft-dream"></i>梦想</span><span><i class="sw ft-biz"></i>企业投资</span><span><i class="sw ft-cash"></i>现金流量日</span><span><i class="sw ft-risk"></i>审计/离婚/官司</span>' +
@@ -470,7 +726,13 @@
       '<aside class="sidebar"><div class="sidetitle">玩家财务 <span>' + state.players.length + ' 位</span></div>' + state.players.map(playerCard).join('') +
       '<div class="aibox"><div class="aibox-title">最新 AI 决策</div>' + latestAiHTML() + '</div>' +
       '<div class="logbox"><div class="loghead">对局记录 <label><input type="checkbox" data-act="toggleLogFilter"' + (ui.logOnlyAI ? ' checked' : '') + '> 只看 AI</label></div><div class="logscroll" id="logscroll">' + logHTML() + '</div></div></aside></div>';
-    h += '<div id="overlayRoot">' + overlayHTML() + '</div></div>';
+    h += '<div id="overlayRoot">' + overlayHTML() + '</div>';
+    if (ONLINE) {
+      var menuOpen = ui.modal && ui.modal.kind === 'onlineMenu';
+      h += '<button type="button" class="online-fab' + (menuOpen ? ' is-open' : '') + '" data-act="onlineMenu" aria-label="' +
+        (menuOpen ? '关闭对局菜单' : '打开对局菜单') + '">' + (menuOpen ? '✕ 关闭' : '⚙ 对局菜单') + '</button>';
+    }
+    h += '</div>';
     return h;
   }
 
@@ -488,14 +750,25 @@
       if (ui.modal.kind === 'statement') return statementHTML(ui.statementPid);
       if (ui.modal.kind === 'loan') return loanHTML();
       if (ui.modal.kind === 'repay') return repayHTML();
+      if (ui.modal.kind === 'onlineMenu') return onlineMenuHTML();
     }
     if (state.over) {
       var w = state.winner === null ? null : state.players[state.winner];
+      var again = ONLINE
+        ? (online.me && online.me.isHost
+          ? '<button class="btn primary" data-act="onlineRematch">再来一局</button>'
+          : '<div class="online-wait-note">等待房主开始下一局…</div>')
+        : '<button class="btn primary" data-act="restart">再来一局</button>';
       return '<div class="overlay"><div class="modal winmodal" role="dialog" aria-modal="true"><div class="trophy">' + (w ? '🏆' : '💀') + '</div>' +
         '<h2>' + (w ? esc(w.name) + ' 获胜！' : '全员出局') + '</h2><p class="muted">第 ' + state.round + ' 轮' + (w ? ' · ' + esc(w.career) : '') + '</p>' +
-        '<div class="modalfoot"><button class="btn primary" data-act="restart">再来一局</button></div></div></div>';
+        '<div class="modalfoot">' + again + '</div></div></div>';
     }
+    if (ONLINE && online.reaction) return onlineReactionHTML();
     var ph = pendingHTML();
+    if (ph && ONLINE) {
+      if (!onlineCanAct()) return onlineReadonlyOverlay(ph);
+      return ph;
+    }
     if (ph && ui.aiPaused) {
       ph = ph.replace('<div class="overlay">', '<div class="overlay botview">');
       ph += botReadBarHTML();
@@ -510,6 +783,654 @@
     return '<div class="ai-readbar" role="status"><div class="air-copy"><b>🤖 ' + esc(p.name) + ' 的卡片停在这里了</b><span>' +
       (lastCard ? esc(lastCard.text) : '请看完卡片内容') + ' — 看完再点右侧按钮，卡片不会自动消失。</span></div>' +
       '<button class="btn primary" data-act="continueAI">看完了，继续 →</button></div>';
+  }
+
+  /* ----------------------------- 联机模式 ----------------------------- */
+  var toastTimer = null;
+  function showOnlineToast(text, tone) {
+    var el = document.getElementById('onlineToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'onlineToast';
+      el.className = 'online-toast';
+      el.setAttribute('role', 'status');
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.className = 'online-toast show' + (tone === 'error' ? ' is-error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = 'online-toast'; }, 3600);
+  }
+
+  function onlineCleanName(v) {
+    return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12);
+  }
+  function onlineCleanCode(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+  function onlineInviteUrl(code) {
+    var origin = location.origin;
+    var localHost = /^(localhost|127\.0\.0\.1|\[?::1\]?)$/i.test(location.hostname || '');
+    if (localHost && online.room && online.room.lanUrls && online.room.lanUrls.length) origin = online.room.lanUrls[0];
+    return origin + location.pathname + '?room=' + encodeURIComponent(code || online.code);
+  }
+  function onlineTokenKey(code) { return ONLINE_TOKEN_PREFIX + code; }
+  function readOnlineToken(code) { try { return localStorage.getItem(onlineTokenKey(code)) || ''; } catch (e) { return ''; } }
+  function saveOnlineToken(code, token) { try { localStorage.setItem(onlineTokenKey(code), token); } catch (e) {} }
+  function clearOnlineToken(code) { try { localStorage.removeItem(onlineTokenKey(code)); } catch (e) {} }
+  function readOnlineName() { try { return localStorage.getItem(ONLINE_NAME_KEY) || ''; } catch (e) { return ''; } }
+  function saveOnlineName(name) { try { localStorage.setItem(ONLINE_NAME_KEY, name); } catch (e) {} }
+  function setBrowserRoom(code) {
+    try { history.replaceState(null, '', code ? '?room=' + encodeURIComponent(code) : location.pathname); } catch (e) {}
+  }
+
+  function onlineCanAct() {
+    if (!ONLINE || !online.room || online.room.stage !== 'playing' || !state || state.over || !online.me) return false;
+    if (online.reaction || online.pending) return false;
+    var p = state.players[state.cur];
+    return !!(p && !p.isBot && p.id === online.me.pid);
+  }
+
+  function onlineCanSubmit(action) {
+    if (!ONLINE || !online.room || online.room.stage !== 'playing' || !state || state.over || !online.me || online.pending) return false;
+    if (online.reaction) return action === 'reaction' && online.reaction.decisionPid === online.me.pid;
+    var p = state.players[state.cur];
+    return !!(p && !p.isBot && p.id === online.me.pid);
+  }
+
+  function updateNetStatus() {
+    var lobby = document.getElementById('lobbyNetStatus');
+    if (lobby) {
+      lobby.classList.toggle('offline', !online.connected);
+      var txt = lobby.querySelector('.nettext');
+      if (txt) txt.textContent = online.connected ? '实时连接正常' : '连接中断，正在重连…';
+    }
+    var pill = document.getElementById('netStatus');
+    if (pill) pill.classList.toggle('offline', !online.connected);
+  }
+
+  async function requestOnlineJson(method, url, body) {
+    var opts = { method: method, headers: {} };
+    if (body !== undefined) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    var res;
+    try { res = await fetch(url, opts); }
+    catch (e) { throw new Error('连接不上房间服务，请确认服务已启动'); }
+    var data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || data.ok === false) {
+      var err = new Error((data && data.error) || ('请求失败（' + res.status + '）'));
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function postOnlineAction(action, payload) {
+    if (!online.code || !online.token) return Promise.reject(new Error('尚未加入房间'));
+    var body = {};
+    if (payload) for (var k in payload) body[k] = payload[k];
+    body.token = online.token;
+    body.action = action;
+    return requestOnlineJson('POST', '/api/rooms/' + encodeURIComponent(online.code) + '/action', body);
+  }
+
+  function closeOnlineEvents() {
+    if (online.es) { try { online.es.close(); } catch (e) {} online.es = null; }
+  }
+
+  function openOnlineEvents() {
+    closeOnlineEvents();
+    if (!online.code || !online.token) return;
+    var es = new EventSource('/api/rooms/' + encodeURIComponent(online.code) + '/events?token=' + encodeURIComponent(online.token));
+    online.es = es;
+    online.connected = false;
+    es.onopen = function () {
+      if (online.es !== es) return;
+      online.connected = true;
+      updateNetStatus();
+    };
+    es.addEventListener('snapshot', function (ev) {
+      if (online.es !== es) return;
+      var snap;
+      try { snap = JSON.parse(ev.data); } catch (e) { return; }
+      if (snap && snap.room) applyOnlineSnapshot(snap);
+    });
+    es.onerror = function () {
+      if (online.es !== es) return;
+      // 断线后 EventSource 会自行重连；保留当前画面，不把玩家踢回首页。
+      online.connected = false;
+      updateNetStatus();
+    };
+  }
+
+  function applyOnlineSnapshot(snap) {
+    online.room = snap.room;
+    online.me = snap.me;
+    online.code = snap.room.code;
+    online.reaction = snap.reaction || null;
+    online.dreamQueue = snap.dreamQueue || [];
+    online.pending = false;
+    online.loading = false;
+    online.error = '';
+    online.connected = true;
+    ui.busy = false;
+    ui.anim = null;
+    ui.diceFaces = null;
+    ui.aiPaused = false;
+    if (snap.room.stage === 'lobby') {
+      state = null;
+      dreamQueue = [];
+      ui.modal = null;
+    } else if (snap.room.stage === 'dream') {
+      state = snap.state;
+      dreamQueue = [];
+      ui.modal = null;
+    } else {
+      state = snap.state;
+      dreamQueue = [];
+      if (ui.modal && (ui.modal.kind === 'loan' || ui.modal.kind === 'repay') && !onlineCanAct()) ui.modal = null;
+    }
+    renderOnlineView();
+  }
+
+  function renderOnlineView() {
+    updateNetStatus();
+    if (!online.room) { renderOnlineLanding(); return; }
+    if (online.room.stage === 'lobby') { renderOnlineLobby(); return; }
+    if (online.room.stage === 'dream') {
+      var first = online.dreamQueue && online.dreamQueue[0];
+      if (first === online.me.pid) {
+        dreamQueue = [online.me.pid];
+        render();
+      } else {
+        dreamQueue = [];
+        app.innerHTML = onlineDreamWaitHTML(online.room, online.dreamQueue || []);
+      }
+      updateNetStatus();
+      return;
+    }
+    render();
+    updateNetStatus();
+  }
+
+  function onlineLandingHTML() {
+    var busy = online.loading;
+    var err = online.error ? '<div class="online-error" role="alert">' + esc(online.error) + '</div>' : '';
+    return '<main class="setup online-setup">' +
+      '<section class="hero"><div class="kicker">ONLINE TABLE · 同一 Wi-Fi 联机</div>' +
+      '<div class="brandline"><div class="logo">C</div><h1>CASHFLOW <span>101</span></h1></div>' +
+      '<div class="hero-cn">富爸爸 · 现金流</div>' +
+      '<p class="lede">各自拿一台设备，<br>坐在同一张<em>现金流桌子</em>旁。</p>' +
+      '<div class="features"><div><b>2–6 人</b><span>朋友、家人或机器人同桌</span></div><div><b>4 位房间号</b><span>免注册 · 一个链接就能加入</span></div><div><b>实时同步</b><span>卡牌公开 · 服务端统一裁判</span></div></div>' +
+      '<p class="footnote">本机联机房间服务 · 仅在受信任的同一 Wi-Fi 使用</p></section>' +
+      '<section class="setuppanel online-panel"><div class="panelhead"><h2>网络对战</h2><span>本机房间服务</span></div>' +
+      '<div class="online-form">' +
+      '<label class="online-field"><span>你的昵称</span><input id="onlineName" data-online-field="name" type="text" maxlength="12" autocomplete="nickname" value="' + esc(online.name) + '"' + (busy ? ' disabled' : '') + '></label>' +
+      '<button class="btn primary startbtn" data-act="netCreate"' + (busy ? ' disabled' : '') + '>' + (busy ? '连接中…' : '创建新房间 →') + '</button>' +
+      '<div class="online-or"><span>已经有房间号？</span></div>' +
+      '<div class="online-joinrow"><input id="onlineCode" data-online-field="code" type="text" maxlength="8" placeholder="4 位房间号" autocomplete="off" autocapitalize="characters" value="' + esc(online.joinCode) + '"' + (busy ? ' disabled' : '') + '><button class="btn gold" data-act="netJoin"' + (busy ? ' disabled' : '') + '>加入房间</button></div>' +
+      err +
+      '<div class="online-help">同一 Wi-Fi 下的电脑或手机都能加入。免注册，最多 6 位；房主可补机器人。<br>卡牌、现金、资产与决定对房间内所有人公开。</div>' +
+      '<a class="online-offline-link" href="index.html">不同网络？先玩单机版 →</a>' +
+      '</div></section></main>';
+  }
+
+  function renderOnlineLanding() {
+    state = null;
+    dreamQueue = [];
+    online.room = null;
+    online.me = null;
+    online.reaction = null;
+    online.dreamQueue = [];
+    app.innerHTML = onlineLandingHTML();
+  }
+
+  function renderOnlineLobby() {
+    var room = online.room, me = online.me;
+    if (!room || !me) { renderOnlineLanding(); return; }
+    var isHost = !!me.isHost;
+    var invite = onlineInviteUrl(room.code);
+    var members = room.members.map(function (m) {
+      var role = m.isBot ? '🤖 机器人' : (m.connected ? (m.isHost ? '👑 房主' : '🧑 玩家') : '⚪ 暂离');
+      return '<div class="online-member' + (m.pid === me.pid ? ' is-me' : '') + (m.connected ? '' : ' is-offline') + '">' +
+        '<span class="dot" style="background:' + PLAYER_COLORS[m.pid % 6] + '"></span>' +
+        '<b>' + esc(m.name) + '</b>' + (m.pid === me.pid ? '<span class="tag cur">你</span>' : '') +
+        '<span class="tag">' + role + '</span>' +
+        (isHost && m.pid !== me.pid && (m.isBot || !m.connected) ? '<button class="btn tiny online-removebot" data-act="netRemoveBot" data-pid="' + m.pid + '"' + (online.pending ? ' disabled' : '') + '>移除</button>' : '') +
+        '</div>';
+    }).join('');
+    var enough = room.members.length >= room.minPlayers;
+    var missing = Math.max(0, room.minPlayers - room.members.length);
+    var hostBar = '<div class="online-hostbar"><button class="btn tiny" data-act="netAddBot"' + (isHost && room.members.length < room.maxPlayers && !online.pending ? '' : ' disabled') + '>＋ 添加机器人</button><span class="muted">' +
+      (isHost ? '机器人由服务端自动行动 · 至少 ' + room.minPlayers + ' 位' : '等候房主开始游戏…') + '</span></div>';
+    var startArea = isHost
+      ? '<button class="btn primary startbtn" data-act="netStart"' + (enough && !online.pending ? '' : ' disabled') + '>开始游戏 →</button>' +
+        (enough ? '<div class="online-hint">开局后所有人进入选梦想阶段，不能再加入或增减机器人。</div>' : '<div class="online-hint">还差 ' + missing + ' 位，可先添加机器人一起玩。</div>')
+      : '<div class="online-wait-note">✔ 已入座，等候房主开始游戏…</div>';
+    app.innerHTML = '<main class="setup online-setup">' +
+      '<section class="hero"><div class="kicker">ONLINE TABLE · 房间已创建</div>' +
+      '<div class="brandline"><div class="logo">C</div><h1>CASHFLOW <span>101</span></h1></div>' +
+      '<div class="hero-cn">富爸爸 · 现金流</div>' +
+      '<p class="lede">先把朋友叫到桌边，<br>再一起走出<em>老鼠赛跑</em>。</p>' +
+      '<div class="online-roombig">房间号 <b>' + esc(room.code) + '</b></div>' +
+      '<p class="footnote">联机由本机服务端统一保存与裁判 · 房间内卡牌公开</p></section>' +
+      '<section class="setuppanel online-panel"><div class="panelhead"><h2>玩家已入座</h2><span>' + room.members.length + ' / ' + room.maxPlayers + ' 位</span></div>' +
+      '<div class="online-conn" id="lobbyNetStatus"><i class="netdot"></i><span class="nettext">' + (online.connected ? '实时连接正常' : '实时连接中…') + '</span></div>' +
+      '<div class="online-invite"><div class="online-invite-label">邀请链接</div><div class="online-linkrow"><input id="onlineInvite" type="text" readonly value="' + esc(invite) + '"><button class="btn tiny" data-act="onlineCopyInvite">复制</button></div></div>' +
+      '<div class="online-members">' + members + '</div>' +
+      hostBar + startArea +
+      '<button class="btn ghost online-leave" data-act="netLeave"' + (online.pending ? ' disabled' : '') + '>退出房间</button>' +
+      '<div class="online-help">让朋友连同一个 Wi-Fi，打开上面的邀请链接，输入昵称就能入座。也可以只把 4 位房间号告诉他们。</div>' +
+      '</section></main>';
+    updateNetStatus();
+  }
+
+  function onlineDreamWaitHTML(room, queue) {
+    var first = queue[0];
+    var p = first !== undefined && state ? state.players[first] : null;
+    var humans = room.members.filter(function (m) { return !m.isBot; }).length;
+    var picked = Math.max(0, humans - queue.length);
+    var nextNames = queue.map(function (pid) { return state && state.players[pid] ? state.players[pid].name : ''; }).filter(Boolean).join('、');
+    var leaveAction = (online.me && online.me.isHost)
+      ? '<button class="btn ghost" data-act="onlineTerminate">终止本局，回大厅</button>'
+      : '<button class="btn ghost" data-act="netLeave">退出房间</button>';
+    return '<main class="online-wait-page"><section class="online-wait-card">' +
+      '<div class="kicker">DREAM BOARD · 选择梦想</div>' +
+      '<h2>等待 ' + esc(p ? p.name : '其他玩家') + ' 选择梦想</h2>' +
+      '<p class="muted">所有玩家依次选择自己的梦想格。<br>已选 ' + picked + ' / ' + humans + ' 位人类玩家</p>' +
+      '<div class="online-progressbar"><i style="width:' + (humans ? Math.round(picked / humans * 100) : 100) + '%"></i></div>' +
+      (nextNames ? '<p class="online-hint">顺序：' + esc(nextNames) + '</p>' : '') +
+      '<div class="online-roomline"><span>房间 <b>' + esc(room.code) + '</b></span><button class="btn tiny" data-act="onlineCopyInvite">复制邀请链接</button></div>' +
+      '<div class="online-dream-actions">' + leaveAction + '</div>' +
+      '</section></main>';
+  }
+
+  function onlineMenuHTML() {
+    var room = online.room, me = online.me;
+    if (!room || !me || !state) return '';
+    var p = state.players[me.pid] || null;
+    var isHost = !!me.isHost;
+    var out = !!(p && p.out);
+    var over = !!state.over;
+    var h = '<div class="overlay"><div class="modal onlinemenu" role="dialog" aria-modal="true">' +
+      '<div class="modal-kicker">TABLE MENU · 对局菜单</div>' +
+      '<h2>房间 ' + esc(room.code) + '</h2>' +
+      '<p class="muted">第 ' + state.round + ' 轮 · 你是 ' + esc(p ? p.name : me.name) + (isHost ? '（房主）' : '') + (out ? ' · 已认输，正在观战' : '') + '</p>' +
+      '<div class="online-menu">';
+    if (isHost) {
+      h += '<button class="btn gold" data-act="onlineNewGame">' + (over ? '再来一局（原班人马）' : '新开一局（原班人马）') + '</button>' +
+        '<button class="btn ghost danger" data-act="onlineTerminate">终止本局，返回大厅</button>';
+    }
+    if (!out && !over) h += '<button class="btn ghost danger" data-act="onlineResign">认输，退出本局</button>';
+    h += '<button class="btn ghost danger" data-act="onlineLeaveGame">离开房间</button></div>' +
+      '<div class="online-menu-note"><b>新开一局</b>：保留原班玩家和机器人，立刻重新选梦想、重新开局。<br>' +
+      '<b>终止本局</b>：丢弃本局进度，全员回大厅并保留座位，可调整机器人后再开始。<br>' +
+      '<b>认输</b>：你退出本局，留在房间观战；剩下最后一名玩家获胜。<br>' +
+      '<b>离开房间</b>：退出并视同认输；房主离开时，房主自动转给下一位仍在房间的人类玩家。</div>' +
+      '<div class="modalfoot"><button class="btn primary" data-act="onlineMenuClose">返回对局</button></div></div></div>';
+    return h;
+  }
+
+  function onlineReadonlyOverlay(ph) {
+    var p = state.players[state.cur];
+    var msg = p.isBot ? '🤖 ' + p.name + ' 正在行动…' : '等待 ' + p.name + ' 操作…';
+    var out = ph.replace('<div class="overlay">', '<div class="overlay viewer-readonly">');
+    return out.replace(/<div class="modal([^"]*)"([^>]*)>/, '<div class="modal$1"$2><div class="online-wait-note">👀 ' + esc(msg) + '</div>');
+  }
+
+  function onlineReactionHTML() {
+    var r = online.reaction, pd = state.pending, card = pd && pd.card;
+    if (!card) return '';
+    var owner = state.players[r.decisionPid] || null;
+    var mine = !!(online.me && online.me.pid === r.decisionPid);
+    var head = '<div class="card-top">' + (r.kind === 'stockSell' ? '📈 股票机会卡 · ' : '📣 市场风云 · ') + esc(card.name) + '</div>' +
+      '<p class="carddesc">' + esc(card.desc || '') + '</p>';
+    if (!mine) {
+      return '<div class="overlay viewer-readonly"><div class="modal marketmodal"><div class="online-wait-note">👀 等待 ' + esc(owner ? owner.name : '其他玩家') + ' 决定是否卖出…</div>' + head +
+        '<p class="muted">' + (r.kind === 'stockSell' ? '这是股票机会卡的全体卖出窗口；只有持有人可以决定自己的股份。' : '这是市场风云的求购窗口；只有持有人可以决定自己的资产。') + '</p>' +
+        '<div class="online-progress">已决定 ' + r.done.length + ' / ' + r.queue.length + ' 位玩家</div></div></div>';
+    }
+    var all = r.kind === 'stockSell' ? G.stockSellEligible(state, card) : G.marketEligible(state, card);
+    var own = all.filter(function (e) { return e.pid === r.decisionPid; });
+    var rows = own.map(function (e) {
+      var a = e.asset, id = e.pid + ':' + a.id;
+      if (r.kind === 'stockSell') {
+        var pnl = (card.price - (a.price || 0)) * a.shares;
+        return '<label class="sellrow"><input type="checkbox" data-online-sell="' + esc(id) + '"> <span class="sellname">' + esc(a.name) + ' · ' + a.shares + ' 股</span>' +
+          '<span class="sellnum">成本 ' + money(a.price || 0) + ' / 股 → 今日 ' + money(card.price) + ' / 股，差 ' + (pnl >= 0 ? '+' : '-') + money(Math.abs(pnl)) + '</span></label>';
+      }
+      var price = G.marketPrice(card, a), net = price - (a.mortgage || 0);
+      return '<label class="sellrow"><input type="checkbox" data-online-sell="' + esc(id) + '"> <span class="sellname">' + esc(a.name) + '</span>' +
+        '<span class="sellnum">出价 ' + money(price) + (a.kind === 'gold' ? '' : ' · 还抵押 ' + money(a.mortgage || 0) + ' → 净得 ' + money(net)) + '</span></label>';
+    }).join('');
+    return '<div class="overlay"><div class="modal marketmodal">' + head +
+      '<p class="muted">🤖 机器人已按自己的理由结算。轮到你决定是否卖出自己的资产（' + (r.index + 1) + ' / ' + r.queue.length + '）。</p>' +
+      '<div class="selllist">' + (rows || '<div class="muted">没有可以卖出的资产。</div>') + '</div>' +
+      '<div class="modalfoot"><button class="btn primary" data-act="onlineConfirmReaction">确认卖出（勾选项）</button><button class="btn ghost" data-act="onlineSkipReaction">都不卖</button></div></div></div>';
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      var ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  async function copyOnlineText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+    }
+    return fallbackCopyText(text);
+  }
+
+  async function onlineCopyInvite() {
+    if (!online.room) return;
+    var link = onlineInviteUrl(online.room.code);
+    var ok = await copyOnlineText(link);
+    showOnlineToast(ok ? '邀请链接已复制' : '复制失败，请手动复制浏览器地址栏链接', ok ? 'ok' : 'error');
+  }
+
+  async function createOnlineRoom() {
+    if (online.loading) return;
+    var name = onlineCleanName(online.name);
+    if (!name) { online.error = '请先填写昵称'; renderOnlineLanding(); return; }
+    online.name = name;
+    online.error = ''; online.loading = true;
+    renderOnlineLanding();
+    try {
+      var data = await requestOnlineJson('POST', '/api/rooms', { name: name });
+      finishOnlineEntry(data, name);
+    } catch (e) {
+      online.loading = false; online.error = e.message || '创建房间失败'; renderOnlineLanding();
+    }
+  }
+
+  async function joinOnlineRoom() {
+    if (online.loading) return;
+    var name = onlineCleanName(online.name);
+    var code = onlineCleanCode(online.joinCode);
+    if (!name) { online.error = '请先填写昵称'; renderOnlineLanding(); return; }
+    if (!/^[A-Z0-9]{4}$/.test(code)) { online.error = '房间号是 4 位字母或数字'; renderOnlineLanding(); return; }
+    online.name = name; online.joinCode = code; online.error = ''; online.loading = true;
+    renderOnlineLanding();
+    try {
+      var data = await requestOnlineJson('POST', '/api/rooms/' + encodeURIComponent(code) + '/join', { name: name });
+      finishOnlineEntry(data, name);
+    } catch (e) {
+      online.loading = false; online.error = e.message || '加入房间失败'; renderOnlineLanding();
+    }
+  }
+
+  function finishOnlineEntry(data, name) {
+    var snap = data.snap;
+    online.loading = false; online.error = '';
+    online.code = snap.room.code; online.token = data.token;
+    online.name = name; saveOnlineName(name);
+    saveOnlineToken(online.code, data.token);
+    setBrowserRoom(online.code);
+    openOnlineEvents();
+    applyOnlineSnapshot(snap);
+  }
+
+  async function resumeOnline(code, token) {
+    online.loading = true; online.joinCode = code; online.error = '';
+    renderOnlineLanding();
+    try {
+      var data = await requestOnlineJson('GET', '/api/rooms/' + encodeURIComponent(code) + '?token=' + encodeURIComponent(token));
+      online.code = code; online.token = token;
+      online.name = data.snap.me.name; saveOnlineName(online.name);
+      online.loading = false;
+      setBrowserRoom(code);
+      openOnlineEvents();
+      applyOnlineSnapshot(data.snap);
+    } catch (e) {
+      online.loading = false;
+      if (e.status === 401 || e.status === 404) clearOnlineToken(code);
+      online.error = e.status === 404 ? '这个房间不存在或已过期'
+        : e.status === 401 ? '上次的座位身份已失效，请重新填写昵称加入'
+        : (e.message || '连接房间失败');
+      online.joinCode = code;
+      renderOnlineLanding();
+    }
+  }
+
+  async function leaveOnlineRoom() {
+    if (online.pending) return;
+    if (!online.room) { renderOnlineLanding(); return; }
+    online.pending = true;
+    var leaveAction = online.room.stage === 'lobby' ? 'leave' : 'leaveGame';
+    try { await postOnlineAction(leaveAction, {}); }
+    catch (e) {
+      online.pending = false;
+      if (e.status !== 401 && e.status !== 404) { showOnlineToast(e.message || '退出房间失败', 'error'); renderOnlineView(); return; }
+    }
+    var oldCode = online.code;
+    clearOnlineToken(oldCode);
+    closeOnlineEvents();
+    online.code = ''; online.token = ''; online.room = null; online.me = null; online.reaction = null;
+    online.dreamQueue = []; online.pending = false; online.connected = false; online.loading = false; online.error = '';
+    state = null; dreamQueue = []; ui.modal = null;
+    setBrowserRoom('');
+    renderOnlineLanding();
+  }
+
+  function sendOnlineSessionAction(action, extra) {
+    if (online.pending || !online.room) return false;
+    online.pending = true;
+    postOnlineAction(action, extra).then(function () {
+      online.pending = false;
+      if (action === 'resign') showOnlineToast('你已认输，可继续留在房间观战', 'ok');
+    }).catch(function (e) {
+      online.pending = false;
+      showOnlineToast(e.message || '操作没有成功', 'error');
+      renderOnlineView();
+    });
+    return true;
+  }
+
+  function sendOnlineGameAction(action, extra) {
+    if (!onlineCanSubmit(action)) return false;
+    online.pending = true;
+    postOnlineAction(action, extra).then(function () {
+      online.pending = false;
+    }).catch(function (e) {
+      online.pending = false;
+      showOnlineToast(e.message || '操作没有成功', 'error');
+      renderOnlineView();
+    });
+    return true;
+  }
+
+  function sendOnlineLobbyAction(action, extra) {
+    if (online.pending || !online.room) return false;
+    online.pending = true;
+    postOnlineAction(action, extra).then(function () {
+      online.pending = false;
+    }).catch(function (e) {
+      online.pending = false;
+      showOnlineToast(e.message || '操作没有成功', 'error');
+      renderOnlineView();
+    });
+    return true;
+  }
+
+  function chooseOnlineDream(dreamId) {
+    if (online.pending || !online.room || online.room.stage !== 'dream') return false;
+    if (!online.dreamQueue || online.me.pid !== online.dreamQueue[0]) return false;
+    online.pending = true;
+    postOnlineAction('chooseDream', { dreamId: dreamId }).then(function () {
+      online.pending = false;
+    }).catch(function (e) {
+      online.pending = false;
+      showOnlineToast(e.message || '选择梦想失败', 'error');
+      renderOnlineView();
+    });
+    return true;
+  }
+
+  function handleOnlineAction(act, el) {
+    if (act === 'netCreate') { createOnlineRoom(); return; }
+    if (act === 'netJoin') { joinOnlineRoom(); return; }
+    if (act === 'netAddBot') { sendOnlineLobbyAction('addBot', {}); return; }
+    if (act === 'netRemoveBot') { sendOnlineLobbyAction('removeBot', { pid: Number(el.getAttribute('data-pid')) }); return; }
+    if (act === 'netStart') { sendOnlineLobbyAction('startGame', {}); return; }
+    if (act === 'netLeave') {
+      if (online.room && online.room.stage !== 'lobby' && !window.confirm('确定退出房间吗？')) return;
+      leaveOnlineRoom(); return;
+    }
+    if (act === 'onlineCopyInvite') { onlineCopyInvite(); return; }
+    if (act === 'onlineRematch') { sendOnlineLobbyAction('rematch', {}); return; }
+    if (act === 'onlineMenu') {
+      if (!online.room || online.room.stage !== 'playing' || !state) return;
+      ui.modal = (ui.modal && ui.modal.kind === 'onlineMenu') ? null : { kind: 'onlineMenu' };
+      renderOnlineView(); return;
+    }
+    if (act === 'onlineMenuClose') {
+      if (ui.modal && ui.modal.kind === 'onlineMenu') ui.modal = null;
+      renderOnlineView(); return;
+    }
+    if (act === 'onlineNewGame') {
+      if (!window.confirm('确定现在新开一局吗？\n保留原班玩家和机器人，当前对局进度将作废，所有人立刻重新选择梦想。')) return;
+      ui.modal = null;
+      sendOnlineSessionAction('restartGame', {});
+      return;
+    }
+    if (act === 'onlineTerminate') {
+      var tmsg = online.room && online.room.stage === 'dream'
+        ? '确定取消本局并返回房间大厅吗？'
+        : '确定终止当前对局并返回房间大厅吗？\n本局进度将清空，所有玩家保留座位（离线的玩家可在回到大厅后由房主移除）。';
+      if (!window.confirm(tmsg)) return;
+      ui.modal = null;
+      sendOnlineSessionAction('terminateGame', {});
+      return;
+    }
+    if (act === 'onlineResign') {
+      if (!window.confirm('确定认输吗？\n你会退出本局并留在房间观战，剩下最后一名玩家获胜。')) return;
+      ui.modal = null;
+      sendOnlineSessionAction('resign', {});
+      return;
+    }
+    if (act === 'onlineLeaveGame') {
+      if (!window.confirm('确定离开房间吗？\n若对局正在进行，会视同认输；如果你是房主，房主会自动转给下一位仍在房间的人类玩家。')) return;
+      ui.modal = null;
+      leaveOnlineRoom();
+      return;
+    }
+
+    if (act === 'cycleSpeed') {
+      ui.speed = ui.speed >= 2 ? 0.5 : ui.speed <= 0.5 ? 1 : 2;
+      try { localStorage.setItem(SPEED_KEY, String(ui.speed)); } catch (e) {}
+      renderOnlineView(); return;
+    }
+    if (act === 'showRules') { ui.modal = { kind: 'rules' }; render(); return; }
+    if (act === 'closeModal') { ui.modal = null; renderOnlineView(); return; }
+    if (act === 'openStatement') {
+      if (!state) return;
+      var sp = el.getAttribute('data-pid');
+      ui.statementPid = sp === null ? state.cur : +sp;
+      ui.modal = { kind: 'statement' };
+      render(); return;
+    }
+    if (act === 'toggleLogFilter') { ui.logOnlyAI = !ui.logOnlyAI; render(); return; }
+    if (act === 'loanQuick') {
+      var inp = document.getElementById('loanAmt');
+      if (inp) inp.value = el.getAttribute('data-n');
+      return;
+    }
+    if (act === 'openLoan') { if (onlineCanAct()) { ui.modal = { kind: 'loan' }; render(); } return; }
+    if (act === 'openRepay') { if (onlineCanAct()) { ui.modal = { kind: 'repay' }; render(); } return; }
+
+    if (!state || !online.room) return;
+    if (online.room.stage === 'dream') {
+      if (act === 'pickDream') { chooseOnlineDream(el.getAttribute('data-id')); return; }
+      if (act === 'randomDream') { chooseOnlineDream(D.dreams[Math.floor(Math.random() * D.dreams.length)].id); return; }
+      return;
+    }
+    if (act === 'onlineConfirmReaction') {
+      var ids = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-online-sell]'), function (cb) {
+        if (cb.checked) ids.push(cb.getAttribute('data-online-sell'));
+      });
+      sendOnlineGameAction('reaction', { sellIds: ids });
+      return;
+    }
+    if (act === 'onlineSkipReaction') { sendOnlineGameAction('reaction', { sellIds: [] }); return; }
+
+    switch (act) {
+      case 'roll': if (onlineCanAct()) doHumanRoll(+el.getAttribute('data-n')); return;
+      case 'enterFastTrack': sendOnlineGameAction('enterFastTrack', {}); return;
+      case 'endTurn': sendOnlineGameAction('endTurn', {}); return;
+      case 'chooseDeal': sendOnlineGameAction('chooseDeal', { deck: el.getAttribute('data-deck') }); return;
+      case 'buyDeal': {
+        var card = state.pending && state.pending.card;
+        var payload = {};
+        if (card && card.type === 'stock') {
+          var sh = document.getElementById('shareAmt');
+          var shares = Number(sh && sh.value);
+          if (!Number.isInteger(shares) || shares < 1) { showOnlineToast('买入股数必须是正整数', 'error'); return; }
+          payload.shares = shares;
+        }
+        sendOnlineGameAction('buyDeal', payload); return;
+      }
+      case 'passDeal': sendOnlineGameAction('passDeal', {}); return;
+      case 'resolveSpecialDeal': sendOnlineGameAction('resolveSpecialDeal', {}); return;
+      case 'marketSkip': sendOnlineGameAction('marketSkip', {}); return;
+      case 'doDoodad': sendOnlineGameAction('doDoodad', { opt: el.getAttribute('data-opt') || '' }); return;
+      case 'doCharity': sendOnlineGameAction('doCharity', { yes: el.getAttribute('data-yes') === '1' }); return;
+      case 'ftBusiness': sendOnlineGameAction('ftBusiness', { buy: el.getAttribute('data-buy') === '1' }); return;
+      case 'ftDream': sendOnlineGameAction('ftDream', { buy: el.getAttribute('data-buy') === '1' }); return;
+      case 'ftCharity': sendOnlineGameAction('ftCharity', { yes: el.getAttribute('data-yes') === '1' }); return;
+      case 'doLoan': {
+        var la = document.getElementById('loanAmt');
+        if (sendOnlineGameAction('doLoan', { amount: Number(la && la.value) })) { ui.modal = null; renderOnlineView(); }
+        return;
+      }
+      case 'doRepayLoan': {
+        var ra = document.getElementById('repayAmt');
+        if (sendOnlineGameAction('doRepayLoan', { amount: Number(ra && ra.value) })) { ui.modal = null; renderOnlineView(); }
+        return;
+      }
+      case 'doRepayDebt': {
+        if (sendOnlineGameAction('doRepayDebt', { key: el.getAttribute('data-key') })) { ui.modal = null; renderOnlineView(); }
+        return;
+      }
+    }
+  }
+
+  function onlineHotkey(e) {
+    if (e.key === 'Escape' && ui.modal) { ui.modal = null; renderOnlineView(); return; }
+    if (!state || ui.modal || !onlineCanAct()) return;
+    var tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'Space' && state.phase === 'roll') {
+      e.preventDefault();
+      doHumanRoll(G.diceChoices(state).slice(-1)[0]);
+    } else if (e.key === 'Enter' && state.phase === 'end') {
+      e.preventDefault();
+      sendOnlineGameAction('endTurn', {});
+    }
+  }
+
+  function initOnline() {
+    if (location.protocol === 'file:') {
+      app.innerHTML = '<main class="online-wait-page"><section class="online-wait-card"><div class="kicker">ONLINE TABLE</div><h2>联机版需要通过房间服务打开</h2>' +
+        '<p class="muted">请先在电脑的 CashFlowGame 文件夹运行 <b>npm start</b> 或 <b>node server/server.mjs</b>，然后打开终端显示的 http 地址。</p></section></main>';
+      return;
+    }
+    online.name = readOnlineName() || ('玩家' + Math.floor(10 + Math.random() * 90));
+    var params = new URLSearchParams(location.search);
+    var room = onlineCleanCode(params.get('room') || '');
+    online.joinCode = room.slice(0, 8);
+    if (room) {
+      var token = readOnlineToken(room);
+      if (token) { resumeOnline(room, token); return; }
+    }
+    renderOnlineLanding();
   }
 
   /* ----------------------------- 设置界面 ----------------------------- */
@@ -583,6 +1504,15 @@
 
   async function doHumanRoll(n) {
     if (ui.busy || !state || state.phase !== 'roll' || cur().isBot) return;
+    if (ONLINE) {
+      if (!onlineCanAct() || online.pending) return;
+      ui.busy = true; ui.diceFaces = null;
+      render();
+      await rollAnimation(n);
+      ui.busy = false;
+      sendOnlineGameAction('roll', { n: n });
+      return;
+    }
     ui.busy = true; ui.diceFaces = null;
     render();
     await rollAnimation(n);
@@ -659,9 +1589,23 @@
 
   /* ----------------------------- 事件 ----------------------------- */
   document.addEventListener('click', function (e) {
-    var el = e.target.closest ? e.target.closest('[data-act]') : null;
+    var target = e.target;
+    if (target && target.closest) {
+      if (target.closest('.cell-pop-close')) { closeCellPopover(); return; }
+      var boardCell = target.closest('.board .cell[data-rat], .board .cell[data-ft]');
+      if (boardCell) {
+        if (tipCell === boardCell && tipPop) closeCellPopover();
+        else showCellPopover(boardCell);
+        return;
+      }
+      if (target.closest('.cell-tip-popover')) return;
+    }
+    closeCellPopover();
+    var el = target.closest ? target.closest('[data-act]') : null;
     if (!el) return;
     var act = el.getAttribute('data-act');
+
+    if (ONLINE) { handleOnlineAction(act, el); return; }
 
     /* setup */
     if (act === 'toggleBot') { var i = +el.getAttribute('data-i'); setupPlayers[i].isBot = !setupPlayers[i].isBot; renderSetup(); return; }
@@ -725,10 +1669,17 @@
 
   document.addEventListener('input', function (e) {
     var t = e.target;
+    if (ONLINE && t && t.getAttribute) {
+      var of = t.getAttribute('data-online-field');
+      if (of === 'name') online.name = t.value;
+      else if (of === 'code') online.joinCode = t.value.toUpperCase();
+    }
     if (t && t.getAttribute && t.getAttribute('data-pname') !== null) setupPlayers[+t.getAttribute('data-pname')].name = t.value;
   });
 
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && closeCellPopover()) return;
+    if (ONLINE) { onlineHotkey(e); return; }
     if (e.key === 'Escape' && ui.modal) { ui.modal = null; render(); }
     if (!state || ui.busy || ui.modal || !isHumanTurn()) return;
     var tag = e.target && e.target.tagName;
@@ -738,7 +1689,8 @@
   });
 
   window.addEventListener('beforeunload', save);
+  window.addEventListener('resize', closeCellPopover);
 
   /* ----------------------------- 启动 ----------------------------- */
-  renderSetup();
+  if (ONLINE) initOnline(); else renderSetup();
 })();

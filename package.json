@@ -1,0 +1,10 @@
+{
+  "name": "cashflowgame",
+  "version": "1.1.0",
+  "private": true,
+  "description": "CASHFLOW 101 富爸爸现金流网页版：离线单机 + 本机网络对战",
+  "scripts": {
+    "start": "node server/server.mjs",
+    "test": "node tests/engine.test.mjs && node tests/network.test.mjs"
+  }
+}
