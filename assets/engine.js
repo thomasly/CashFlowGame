@@ -399,64 +399,160 @@
       (parts.length ? '：' + parts.join('，') : '（无人持有）'));
   }
 
+  /* ------------------------- 机会转卖（原版可选动作） ------------------------- */
+  var RESALE_RULE_FRAGMENT = 'sell to another player';
+
+  function dealCanResell(card) {
+    return !!(card && (card.type === 'realEstate' || card.type === 'business') &&
+      String(card.rule || '').toLowerCase().indexOf(RESALE_RULE_FRAGMENT) >= 0);
+  }
+
+  function tradeBuyerList(state) {
+    var out = [];
+    if (!state || state.phase !== 'deal' || !state.pending || !state.pending.card) return out;
+    for (var i = 0; i < state.players.length; i++) {
+      var p = state.players[i];
+      if (p.id === state.cur || p.out || p.stage === 'fast-track') continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  function validTradePrice(price) {
+    return typeof price === 'number' && isFinite(price) && Math.floor(price) === price && price >= 0 && price <= 1000000000;
+  }
+
+  function startTrade(state, buyerPid, price) {
+    if (!state || state.phase !== 'deal' || !state.pending || !state.pending.card || state.pending.trade) return false;
+    if (!dealCanResell(state.pending.card) || !validTradePrice(price)) return false;
+    var seller = state.players[state.cur];
+    var buyer = state.players[buyerPid];
+    if (!seller || !buyer || buyer.id === seller.id || buyer.out || buyer.stage === 'fast-track') return false;
+    if (buyer.cash < price) return false;
+    state.pending.trade = {
+      sellerPid: seller.id, buyerPid: buyer.id, price: price,
+      proposedBy: 'seller', round: 1,
+    };
+    log(state, 'deal', '🤝 ' + seller.name + ' 向 ' + buyer.name + ' 报价 ' + money(price) + '，转卖「' + state.pending.card.name + '」的购买机会');
+    return true;
+  }
+
+  function tradeResponderPid(state) {
+    var t = state && state.pending && state.pending.trade;
+    if (!t) return -1;
+    return t.proposedBy === 'seller' ? t.buyerPid : t.sellerPid;
+  }
+
+  function cancelTrade(state, actorPid) {
+    var t = state && state.pending && state.pending.trade;
+    if (!t) return false;
+    if (actorPid !== t.sellerPid && actorPid !== t.buyerPid) return false;
+    var actor = state.players[actorPid];
+    if (!actor) return false;
+    delete state.pending.trade;
+    log(state, 'deal', '↩️ ' + actor.name + ' 撤回了「' + state.pending.card.name + '」的转卖协商');
+    return true;
+  }
+
+  function executeTrade(state, t) {
+    return resolveDeal(state, { buy: true, buyerPid: t.buyerPid, tradePrice: t.price }) === true;
+  }
+
+  function respondTrade(state, actorPid, decision, price) {
+    if (!state || state.phase !== 'deal' || !state.pending || !state.pending.card) return false;
+    var t = state.pending.trade;
+    if (!t || actorPid !== tradeResponderPid(state) || !dealCanResell(state.pending.card)) return false;
+    var actor = state.players[actorPid], seller = state.players[t.sellerPid], buyer = state.players[t.buyerPid];
+    if (!actor || !seller || !buyer || buyer.out) return false;
+    if (decision === 'accept') {
+      if (buyer.cash < t.price) return false;
+      return executeTrade(state, t);
+    }
+    if (decision === 'reject') {
+      delete state.pending.trade;
+      log(state, 'deal', '❌ ' + actor.name + ' 拒绝了' + (t.proposedBy === 'seller' ? ' ' + seller.name + ' 的转卖报价 ' : ' ' + buyer.name + ' 的还价 ') + money(t.price));
+      return true;
+    }
+    if (decision === 'counter') {
+      if (!validTradePrice(price) || price === t.price || buyer.cash < price) return false;
+      t.price = price;
+      t.proposedBy = actorPid === t.buyerPid ? 'buyer' : 'seller';
+      t.round = (t.round || 1) + 1;
+      log(state, 'deal', '💬 ' + actor.name + (actorPid === t.buyerPid ? ' 还价 ' : ' 再报价 ') + money(price) +
+        '（' + (actorPid === t.buyerPid ? '买方还价' : '卖方报价') + '，第 ' + t.round + ' 轮）');
+      return true;
+    }
+    return false;
+  }
+
   function resolveDeal(state, opt) {
-    if (state.phase !== 'deal') return;
+    if (state.phase !== 'deal') return false;
     opt = opt || {};
     var p = state.players[state.cur];
     var card = state.pending.card;
 
-    if (card.type === 'stockSplit') { applySplit(state, card); state.pending = null; state.phase = 'end'; return; }
+    if (card.type === 'stockSplit') { applySplit(state, card); state.pending = null; state.phase = 'end'; return true; }
     if (card.type === 'damage') {
       if (hasRental(p)) { payFromCash(state, p, card.cost); log(state, 'event', p.name + '「' + card.name + '」：支付 ' + money(card.cost)); }
       else log(state, 'event', p.name + '「' + card.name + '」：没有出租房产，不受影响');
-      state.pending = null; state.phase = 'end'; return;
+      state.pending = null; state.phase = 'end'; return true;
     }
 
     if (opt.buy) {
+      var buyer = p;
+      if (opt.buyerPid !== undefined && opt.buyerPid !== null) {
+        var tb = state.players[+opt.buyerPid];
+        var fee = Number(opt.tradePrice) || 0;
+        if (!tb || tb.id === p.id || tb.out || !validTradePrice(fee) || tb.cash < fee) return false;
+        buyer = tb;
+        if (fee > 0) { buyer.cash -= fee; p.cash += fee; }
+        log(state, 'deal', '🤝 ' + p.name + ' 把「' + card.name + '」的购买机会转卖给 ' + buyer.name + '，议价 ' + money(fee) + '（买方已付给卖方）');
+      }
       if (card.type === 'realEstate' || card.type === 'business') {
         var down = card.down;
-        if (p.cash < down) {
-          var need = down - p.cash;
+        if (buyer.cash < down) {
+          var need = down - buyer.cash;
           var loan = Math.ceil(need / 1000) * 1000;
-          p.cash += loan; p.debts.bankLoan += loan; p.expenses.bankLoan += Math.round(loan * 0.1);
-          log(state, 'money', p.name + ' 为付首付向银行借入 ' + money(loan) + '（月息 10% → 每月利息 +' + money(Math.round(loan * 0.1)) + '）');
+          buyer.cash += loan; buyer.debts.bankLoan += loan; buyer.expenses.bankLoan += Math.round(loan * 0.1);
+          log(state, 'money', buyer.name + ' 为付首付向银行借入 ' + money(loan) + '（月息 10% → 每月利息 +' + money(Math.round(loan * 0.1)) + '）');
         }
-        p.cash -= down;
-        addAsset(p, card);
-        if (card.type === 'realEstate') p.passive.realEstate += card.cf || 0;
-        else p.passive.business += card.cf || 0;
-        log(state, 'buy', p.name + ' 买下「' + card.name + '」：首付 ' + money(down) + '，月现金流 +' + money(card.cf));
+        buyer.cash -= down;
+        addAsset(buyer, card);
+        if (card.type === 'realEstate') buyer.passive.realEstate += card.cf || 0;
+        else buyer.passive.business += card.cf || 0;
+        log(state, 'buy', buyer.name + ' 买下「' + card.name + '」：首付 ' + money(down) + '，月现金流 +' + money(card.cf));
       } else if (card.type === 'stock') {
         var shares = Math.max(0, Math.floor(opt.shares || 0));
         var cost = shares * card.price;
-        if (shares > 0 && cost <= p.cash) {
-          p.cash -= cost;
-          addAsset(p, card, { shares: shares, price: card.price, cost: cost, dividend: card.dividend || 0 });
-          if (card.dividend) p.passive.dividend += card.dividend * shares;
-          log(state, 'buy', p.name + ' 买入 ' + shares + ' 股「' + card.name + '」@' + money(card.price) + '，共 ' + money(cost) +
+        if (shares > 0 && cost <= buyer.cash) {
+          buyer.cash -= cost;
+          addAsset(buyer, card, { shares: shares, price: card.price, cost: cost, dividend: card.dividend || 0 });
+          if (card.dividend) buyer.passive.dividend += card.dividend * shares;
+          log(state, 'buy', buyer.name + ' 买入 ' + shares + ' 股「' + card.name + '」@' + money(card.price) + '，共 ' + money(cost) +
             (card.dividend ? '，月股息 +' + money(card.dividend * shares) : ''));
         }
       } else if (card.type === 'gold') {
-        if (p.cash < card.cost) { state.pending = null; state.phase = 'end'; return; }
-        p.cash -= card.cost;
-        addAsset(p, card, { count: card.count, cost: card.cost });
-        log(state, 'buy', p.name + ' 买下 ' + card.count + ' 枚金币，花费 ' + money(card.cost));
+        if (buyer.cash < card.cost) { state.pending = null; state.phase = 'end'; return true; }
+        buyer.cash -= card.cost;
+        addAsset(buyer, card, { count: card.count, cost: card.cost });
+        log(state, 'buy', buyer.name + ' 买下 ' + card.count + ' 枚金币，花费 ' + money(card.cost));
       } else if (card.type === 'startup' || card.type === 'land' || card.type === 'privateLoan') {
-        if (p.cash < card.cost) { state.pending = null; state.phase = 'end'; return; }
-        p.cash -= card.cost;
-        addAsset(p, card, { cost: card.cost });
-        log(state, 'buy', p.name + ' 买下「' + card.name + '」：' + money(card.cost));
+        if (buyer.cash < card.cost) { state.pending = null; state.phase = 'end'; return true; }
+        buyer.cash -= card.cost;
+        addAsset(buyer, card, { cost: card.cost });
+        log(state, 'buy', buyer.name + ' 买下「' + card.name + '」：' + money(card.cost));
       }
-      if (p.stage === 'rat-race' && isQualified(p)) log(state, 'event', p.name + ' 的非工资收入已超过总支出 —— 可在任意一轮开始时进入快车道');
+      if (buyer.stage === 'rat-race' && isQualified(buyer)) log(state, 'event', buyer.name + ' 的非工资收入已超过总支出 —— 可在任意一轮开始时进入快车道');
     } else {
       log(state, 'pass', p.name + ' 放弃了这个机会');
     }
     if (card.type === 'stock') {
       var sse = stockSellEligible(state, card);
-      if (sse.length) { state.pending = { type: 'stockSell', card: card }; state.phase = 'stockSell'; return; }
+      if (sse.length) { state.pending = { type: 'stockSell', card: card }; state.phase = 'stockSell'; return true; }
     }
     state.pending = null;
     state.phase = 'end';
+    return true;
   }
 
   /* 股票机会卡：所有人可按此价卖出（先让所有人都有机会卖，再结束） */
@@ -786,6 +882,8 @@
     newGame: newGame, beginTurn: beginTurn, endTurn: endTurn, advance: advance,
     rollDice: rollDice, diceChoices: diceChoices,
     chooseDeal: chooseDeal, resolveDeal: resolveDeal,
+    dealCanResell: dealCanResell, tradeBuyerList: tradeBuyerList, startTrade: startTrade,
+    respondTrade: respondTrade, cancelTrade: cancelTrade, tradeResponderPid: tradeResponderPid,
     marketEligible: marketEligible, marketPrice: marketPrice, resolveMarket: resolveMarket,
     resolveCharity: resolveCharity, resolveDoodad: resolveDoodad,
     stockSellEligible: stockSellEligible, resolveStockSell: resolveStockSell,

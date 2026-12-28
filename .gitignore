@@ -1,5 +1,15 @@
-# 原始高清照片（101 MB）：仅本地保留，仓库里用的是压缩后的 resources/
+# 原始高清照片与扫描素材：仅本地保留，不随公开仓库上传
 .source-originals/
+resources/
+.verify/
+
+# 旧版/本地验收材料，不纳入公开项目
+tests/check.test.mjs
+tests/dom.static.test.mjs
+tests/render.verify.mjs
+tests/ui.dom.test.mjs
+交付说明.md
+现金流游戏记录卡.html
 
 # 云盘同步的临时文件（百度网盘会生成 *.<name>.uploading.cfg）
 *.baiduyun.uploading.cfg

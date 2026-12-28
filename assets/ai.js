@@ -139,6 +139,48 @@
     return { buy: buy, shares: shares, reason: reason, roi: 0 };
   }
 
+  /* ------------------------- 转卖机会：机器人买家估值 ------------------------- */
+  function tradeDecision(state, buyerPid, price) {
+    var buyer = state.players[buyerPid];
+    var card = state.pending && state.pending.card;
+    if (!buyer || !card) return { decision: 'reject', reason: '没有可承接的资产' };
+    var down = card.down || 0, cf = card.cf || 0;
+    var buffer = Math.max(2000, totalExp(buyer));
+    var base = '首付 ' + G.money(down) + '、月现金流 ' + G.money(cf) + '；付完转卖价和首付后至少保留 ' + G.money(buffer) + ' 现金';
+    if (cf <= 0) return { decision: 'reject', reason: '月现金流 ' + G.money(cf) + ' 不高于 0，不接手' };
+    if (buyer.cash < price) return { decision: 'reject', reason: '现金 ' + G.money(buyer.cash) + ' 不够支付转卖价 ' + G.money(price) };
+    if (buyer.cash < down + buffer) return { decision: 'reject', reason: '现金 ' + G.money(buyer.cash) + ' 不够付首付 ' + G.money(down) + ' 并保留 ' + G.money(buffer) + ' 安全垫' };
+    var cashRoom = buyer.cash - down - buffer;
+    var roiRoom = Math.floor(cf * 12 / 0.25 - down);
+    if (roiRoom < 0 || cashRoom < 0) return { decision: 'reject', reason: '首付 ' + G.money(down) + ' 对应的年化回报不足 25%，不接手' };
+    var max = Math.min(cashRoom, roiRoom);
+    var roiNow = (down + price) > 0 ? cf * 12 / (down + price) : Infinity;
+    if (price <= max) return { decision: 'accept', reason: base + '；含转卖价后年化 ' + pct(roiNow) + '，不低于 25%' };
+    var counter = Math.floor(max / 100) * 100;
+    if (counter >= 100) return { decision: 'counter', price: counter, reason: base + '；按年化 25% 和资金安全垫，最多愿出 ' + G.money(counter) + '（当前报价 ' + G.money(price) + '）' };
+    return { decision: 'reject', reason: '按年化 25% 和资金安全垫测算，可接受的转卖价不足 $100；' + base };
+  }
+
+  function respondTrade(state) {
+    var t = state.pending && state.pending.trade;
+    if (!t) return null;
+    var rp = G.tradeResponderPid(state);
+    var p = state.players[rp];
+    if (!p || !p.isBot || rp !== t.buyerPid) return null;
+    var card = state.pending.card, price = t.price;
+    var d = tradeDecision(state, rp, price);
+    if (d.decision === 'accept') {
+      if (!G.respondTrade(state, rp, 'accept')) return null;
+      return say(state, p, '接受转卖报价 ' + G.money(price) + '，买下「' + card.name + '」', d.reason);
+    }
+    if (d.decision === 'counter') {
+      if (!G.respondTrade(state, rp, 'counter', d.price)) return null;
+      return say(state, p, '还价 ' + G.money(d.price) + ' 接手「' + card.name + '」的机会', d.reason);
+    }
+    if (!G.respondTrade(state, rp, 'reject')) return null;
+    return say(state, p, '拒绝 ' + G.money(price) + ' 的转卖报价', d.reason);
+  }
+
   /* ------------------------- 市场风云估值 ------------------------- */
   function evalSell(state, card, pid, a) {
     var price = G.marketPrice(card, a);
@@ -193,6 +235,7 @@
     if (state.over) return null;
     var p = state.players[state.cur];
     if (!p.isBot) return null;
+    if (state.pending && state.pending.trade) return null;
 
     if (state.phase === 'roll') {
       if (p.stage === 'rat-race' && G.isQualified(p)) {
@@ -315,5 +358,5 @@
     return null;
   }
 
-  root.CFAI = { act: act, evalDeal: evalDeal, evalSell: evalSell, chooseDiceCount: chooseDiceCount, diceDistribution: diceDistribution };
+  root.CFAI = { act: act, evalDeal: evalDeal, evalSell: evalSell, tradeDecision: tradeDecision, respondTrade: respondTrade, chooseDiceCount: chooseDiceCount, diceDistribution: diceDistribution };
 })(typeof window !== 'undefined' ? window : globalThis);

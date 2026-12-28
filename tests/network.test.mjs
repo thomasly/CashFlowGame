@@ -312,6 +312,38 @@ try {
     ok(again.status === 400 && !again.ok, '已结算的市场卡不能重复结算');
   }
 
+  /* ---------- 6c. 全员人类且求购卡无人持有对应资产：仍停住显示，等抽卡者点关闭 ---------- */
+  {
+    const room = app.rooms.get(code);
+    const st = room.state;
+    room.reaction = null;
+    st.over = false; st.winner = null; st.pending = null; st.phase = 'roll'; st.cur = 0;
+    for (const p of st.players) {
+      p.isBot = false; p.out = false; p.skipTurns = 0; p.charityTurns = 0; p.stage = 'rat-race';
+      p.assets = [];
+    }
+    const next = (Math.imul(st.rng, 1664525) + 1013904223) >>> 0;
+    const die = Math.floor(next / 4294967296 * 6) + 1;
+    st.players[0].pos = (7 - die + D.ratRace.length) % D.ratRace.length;
+    const deck = st.decks.market;
+    const at = deck.indexOf('M01');
+    if (at >= 0) deck.splice(at, 1);
+    deck.push('M01');
+
+    const from = hostSse.count;
+    ok((await act(code, hostToken, 'roll', { n: 1 })).ok, '全员人类时抽到求购型市场风云');
+    const shown = await hostSse.waitFor((s) => s.state && s.state.phase === 'market' && s.state.pending && !s.reaction, { from, timeout: 8000 });
+    eq(shown.state.pending.card.id, 'M01', '无人持有对应资产时求购卡仍留在待确认状态');
+    eq(shown.reaction, null, '无人持有对应资产时不会自动发起卖出决定');
+    const wrong = await act(code, guestToken, 'marketSkip');
+    ok(wrong.status === 400 && !wrong.ok, '非抽卡者不能关闭这张市场风云卡');
+    const from2 = hostSse.count;
+    const close = await act(code, hostToken, 'marketSkip');
+    ok(close.ok, '抽到卡的人类玩家可以点击关闭无人受影响的求购卡');
+    const closed = await hostSse.waitFor((s) => s.state && s.state.phase === 'end' && !s.state.pending, { from: from2 });
+    ok(closed.state.over === false && closed.reaction === null, '关闭后回到本回合结束阶段，等待玩家继续');
+  }
+
   /* ---------- 7. 再来一局（房主重开大厅）与离开房间 ---------- */
   {
     const room = app.rooms.get(code);
@@ -466,6 +498,170 @@ try {
     const l4 = await sG.waitFor((s) => s.room.stage === 'lobby' && s.state === null, { from: fromEnd });
     eq(l4.room.members.map((m) => m.name), ['乙四', '丙四'], '离开玩家被清理，剩余座位重新排列');
     eq(l4.room.hostPid, 0, '新房主在大厅排第 0 位');
+  }
+
+  /* ---------- 11. 转卖机会：人类抽卡者向另一位人类报价、还价、成交 ---------- */
+  {
+    const h = await api('POST', '/api/rooms', { name: '甲交' });
+    const g = await api('POST', '/api/rooms/' + h.snap.room.code + '/join', { name: '乙交' });
+    const cT = h.snap.room.code, ht = h.token, gt = g.token;
+    const sH = connect(cT, ht, 'tH'), sG = connect(cT, gt, 'tG');
+    await sH.ready; await sG.ready;
+    await sH.waitFor((s) => s.room.members.length === 2);
+    await act(cT, ht, 'startGame');
+    await sH.waitFor((s) => s.room.stage === 'dream');
+    await act(cT, ht, 'chooseDream', { dreamId: 'd3' });
+    await act(cT, gt, 'chooseDream', { dreamId: 'd4' });
+    await sH.waitFor((s) => s.room.stage === 'playing');
+    const room = app.rooms.get(cT), st = room.state;
+    const estate = D.bigDeals.find((c) => c.id === 'B09');
+    const setupDeal = () => {
+      room.reaction = null;
+      st.over = false; st.winner = null; st.cur = 0; st.phase = 'deal';
+      st.players.forEach((p) => { p.cash = 30000; p.assets = []; p.out = false; });
+      st.pending = { type: 'deal', deck: 'big', card: estate };
+    };
+    setupDeal();
+    st.pending.card = D.smallDeals.find((c) => c.id === 'S17');
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 100 })).status === 400, '股票机会卡不能发起转卖');
+    st.pending.card = estate;
+    ok((await act(cT, gt, 'tradeOffer', { buyerPid: 0, price: 100 })).status === 400, '没抽到卡的人不能发起转卖');
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 0, price: 100 })).status === 400, '不能把机会卖给自己');
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: -1 })).status === 400, '负数转卖价被拒绝');
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 30001 })).status === 400, '超过买方现金的报价被拒绝');
+
+    const fromOffer = sH.count;
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 3000 })).ok, '抽卡者向人类玩家发出转卖报价');
+    const t1 = await sH.waitFor((s) => s.state && s.state.pending && s.state.pending.trade, { from: fromOffer });
+    eq(t1.state.pending.trade, { sellerPid: 0, buyerPid: 1, price: 3000, proposedBy: 'seller', round: 1 }, '报价状态同步给所有人');
+    const g1 = await sG.waitFor((s) => s.state && s.state.pending && s.state.pending.trade, { from: 0 });
+    ok(g1.state.pending.trade.price === 3000, '另一端也收到报价');
+    ok((await act(cT, ht, 'buyDeal', {})).status === 400, '转卖协商中抽卡者不能直接买下');
+    ok((await act(cT, ht, 'passDeal', {})).status === 400, '转卖协商中抽卡者不能直接放弃');
+    ok((await act(cT, ht, 'tradeResponse', { decision: 'accept' })).status === 400, '报价方不能自己接受报价');
+
+    const fromCounter = sH.count;
+    ok((await act(cT, gt, 'tradeResponse', { decision: 'counter', price: 2000 })).ok, '没轮到回合的买方可以针对转卖还价');
+    const t2 = await sH.waitFor((s) => s.state.pending && s.state.pending.trade && s.state.pending.trade.proposedBy === 'buyer', { from: fromCounter });
+    eq(t2.state.pending.trade.price, 2000, '买方还价同步');
+    ok((await act(cT, gt, 'tradeResponse', { decision: 'accept' })).status === 400, '还价方不能立刻接受自己的还价');
+
+    ok((await act(cT, ht, 'tradeResponse', { decision: 'counter', price: 2500 })).ok, '卖方可以再报价');
+    await sG.waitFor((s) => s.state && s.state.pending && s.state.pending.trade && s.state.pending.trade.proposedBy === 'seller' && s.state.pending.trade.price === 2500, { from: 0 });
+    const fromAcceptG = sG.count, fromAcceptH = sH.count;
+    ok((await act(cT, gt, 'tradeResponse', { decision: 'accept' })).ok, '买方接受最终报价');
+    const done = await sG.waitFor((s) => s.state && s.state.phase === 'end' && !s.state.pending, { from: fromAcceptG });
+    eq(done.state.players[0].cash, 32500, '卖方收到转卖价：30000 + 2500');
+    eq(done.state.players[1].cash, 15500, '买方支付 2500 转卖价 + 12000 首付');
+    eq(done.state.players[1].assets.length, 1, '资产归买方');
+    eq(done.state.players[0].assets.length, 0, '卖方不保留资产');
+    const doneH = await sH.waitFor((s) => s.state && s.state.phase === 'end' && !s.state.pending, { from: fromAcceptH });
+    eq(doneH.state.players[1].assets[0].name, '双拼别墅（2户）', '双方同步看到买方买下资产');
+    ok(done.state.log.some((l) => l.kind === 'deal' && l.text.includes('议价 $2,500')), '成交写入共享记录');
+
+    // 买方拒绝：协商清空，机会仍属于抽卡者
+    setupDeal();
+    const fromOffer2 = sH.count;
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 500 })).ok, '再次发起报价');
+    await sH.waitFor((s) => s.state.pending && s.state.pending.trade, { from: fromOffer2 });
+    const fromReject = sH.count;
+    ok((await act(cT, gt, 'tradeResponse', { decision: 'reject' })).ok, '买方拒绝转卖报价');
+    const rejected = await sH.waitFor((s) => s.state && s.state.pending && s.state.pending.card && !s.state.pending.trade, { from: fromReject });
+    ok(rejected.state.phase === 'deal' && rejected.state.cur === 0, '被拒绝后机会仍有效，回到抽卡者决定');
+    ok((await act(cT, gt, 'tradeResponse', { decision: 'accept' })).status === 400, '被拒绝的报价不能隔空接受');
+    ok((await act(cT, ht, 'passDeal', {})).ok, '拒绝后抽卡者可以放弃机会');
+    await sH.waitFor((s) => s.state && s.state.phase === 'end', { from: fromReject });
+
+    // 发起方撤回报价
+    setupDeal();
+    const fromOffer3 = sH.count;
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 800 })).ok, '第三次发起报价');
+    await sH.waitFor((s) => s.state.pending && s.state.pending.trade, { from: fromOffer3 });
+    const fromCancel = sH.count;
+    ok((await act(cT, ht, 'tradeCancel', {})).ok, '卖方可以撤回报价');
+    const cancelled = await sH.waitFor((s) => s.state && s.state.pending && !s.state.pending.trade, { from: fromCancel });
+    ok(cancelled.state.phase === 'deal' && cancelled.state.cur === 0, '撤回后回到抽卡者的机会卡决定');
+  }
+
+  /* ---------- 12. 机器人买家：自动接受、自动还价 ---------- */
+  {
+    const h = await api('POST', '/api/rooms', { name: '人机交' });
+    const cT = h.snap.room.code, ht = h.token;
+    await act(cT, ht, 'addBot', {});
+    const sH = connect(cT, ht, 'botTradeH');
+    await sH.ready;
+    await sH.waitFor((s) => s.room.members.length === 2);
+    await act(cT, ht, 'startGame');
+    await sH.waitFor((s) => s.room.stage === 'dream');
+    await act(cT, ht, 'chooseDream', { dreamId: 'd5' });
+    await sH.waitFor((s) => s.room.stage === 'playing');
+    const room = app.rooms.get(cT), st = room.state;
+    const estate = D.bigDeals.find((c) => c.id === 'B09');
+    const setupDeal = () => {
+      room.reaction = null;
+      st.over = false; st.winner = null; st.cur = 0; st.phase = 'deal';
+      st.players.forEach((p) => { p.cash = 30000; p.assets = []; p.out = false; });
+      st.pending = { type: 'deal', deck: 'big', card: estate };
+    };
+    setupDeal();
+    const from1 = sH.count;
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 1000 })).ok, '人类向机器人买家报价 $1,000');
+    const accepted = await sH.waitFor((s) => s.state && s.state.phase === 'end' && !s.state.pending, { from: from1, timeout: 8000 });
+    eq(accepted.state.players[1].assets[0].name, '双拼别墅（2户）', '机器人在估值内自动接受，资产归机器人');
+    eq(room.state.players[0].cash, 31000, '人类卖方收到转卖价 $1,000');
+    ok(room.state.players[1].cash === 17000, '机器人支付 1000 转卖价 + 12000 首付后余 17000');
+    ok(room.state.log.some((l) => l.kind === 'ai' && l.text.includes('接受转卖报价')), '机器人接受报价写入 AI 日志');
+
+    setupDeal();
+    const from2 = sH.count;
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 10000 })).ok, '人类向机器人报出高于估值上限的价格');
+    const counter = await sH.waitFor((s) => s.state && s.state.pending && s.state.pending.trade && s.state.pending.trade.proposedBy === 'buyer', { from: from2, timeout: 8000 });
+    const botPrice = counter.state.pending.trade.price;
+    ok(botPrice > 0 && botPrice < 10000, '机器人自动还价，价格低于要价');
+    ok(room.state.log.some((l) => l.kind === 'ai' && l.text.includes('还价')), '机器人还价写入 AI 日志');
+    const from3 = sH.count;
+    ok((await act(cT, ht, 'tradeResponse', { decision: 'accept' })).ok, '人类卖方接受机器人还价');
+    await sH.waitFor((s) => s.state && s.state.phase === 'end' && !s.state.pending, { from: from3 });
+    eq(room.state.players[0].cash, 30000 + botPrice, '按机器人还价成交，卖方收到相应金额');
+    eq(room.state.players[1].assets.length, 1, '还价成交后资产归机器人');
+  }
+
+  /* ---------- 13. 买方在议价中离开：只取消报价，不破坏卖方仍在处理的机会卡 ---------- */
+  {
+    const h = await api('POST', '/api/rooms', { name: '甲离交' });
+    const cT = h.snap.room.code;
+    const g = await api('POST', '/api/rooms/' + cT + '/join', { name: '乙离交' });
+    const k = await api('POST', '/api/rooms/' + cT + '/join', { name: '丙离交' });
+    const ht = h.token, gt = g.token, kt = k.token;
+    const sH = connect(cT, ht, 'leaveTradeH'), sK = connect(cT, kt, 'leaveTradeK');
+    await sH.ready; await sK.ready;
+    await sH.waitFor((s) => s.room.members.length === 3);
+    await act(cT, ht, 'startGame');
+    await sH.waitFor((s) => s.room.stage === 'dream');
+    await act(cT, ht, 'chooseDream', { dreamId: 'd1' });
+    await act(cT, gt, 'chooseDream', { dreamId: 'd2' });
+    await act(cT, kt, 'chooseDream', { dreamId: 'd3' });
+    await sH.waitFor((s) => s.room.stage === 'playing');
+    const room = app.rooms.get(cT), st = room.state;
+    room.reaction = null;
+    st.over = false; st.winner = null; st.cur = 0; st.phase = 'deal';
+    st.players.forEach((p) => { p.cash = 30000; p.assets = []; p.out = false; });
+    st.pending = { type: 'deal', deck: 'big', card: D.bigDeals.find((c) => c.id === 'B09') };
+    const from = sH.count;
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 1, price: 1000 })).ok, '卖方向买方乙报价');
+    await sH.waitFor((s) => s.state && s.state.pending && s.state.pending.trade, { from });
+    const fromLeave = sH.count;
+    ok((await act(cT, gt, 'leaveGame')).ok, '买方乙在议价中离开房间');
+    const afterLeave = await sH.waitFor((s) => s.state && s.state.phase === 'deal' && s.state.pending && s.state.pending.card && !s.state.pending.trade, { from: fromLeave });
+    eq(afterLeave.state.pending.card.id, 'B09', '买方离开只取消报价，机会卡仍归抽卡者');
+    eq(afterLeave.state.phase, 'deal', '抽卡者仍可继续决定这张机会卡');
+    eq(afterLeave.state.cur, 0, '回合仍属于抽卡者');
+    ok(afterLeave.state.players[1].out === true, '离开的买方视同认输出局');
+    ok((await act(cT, ht, 'tradeOffer', { buyerPid: 2, price: 500 })).ok, '抽卡者可以改向另一位在局玩家报价');
+    await sK.waitFor((s) => s.state && s.state.pending && s.state.pending.trade && s.state.pending.trade.buyerPid === 2, { from: 0 });
+    ok((await act(cT, kt, 'tradeResponse', { decision: 'reject' })).ok, '新的买方可以拒绝');
+    ok((await act(cT, ht, 'passDeal', {})).ok, '所有协商取消后抽卡者仍可放弃机会');
+    await sH.waitFor((s) => s.state && s.state.phase === 'end', { from: fromLeave });
   }
 
   console.log('\n──────────────────────────────────────────');

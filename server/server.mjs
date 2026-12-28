@@ -259,6 +259,8 @@ export function createGameServer(options = {}) {
     if (!isReactionPhase(state)) return false;
     const card = state.pending.card;
     const elig = state.phase === 'stockSell' ? G.stockSellEligible(state, card) : G.marketEligible(state, card);
+    // 求购型市场风云如果没有任何持有者：不自动掠过，保留卡面让抽中的人类玩家点击关闭。
+    if (state.phase === 'market' && card.kind === 'buyer' && !elig.length) return false;
     const botIds = [];
     const humanPids = [];
     for (const e of elig) {
@@ -368,6 +370,14 @@ export function createGameServer(options = {}) {
       broadcast(room);
       return;
     }
+    // 人类卖家向机器人买家报价后，由机器人立刻按自己的估值接受、还价或拒绝。
+    if (room.state.pending && room.state.pending.trade) {
+      const trp = G.tradeResponderPid(room.state);
+      const responder = room.state.players[trp];
+      if (responder && responder.isBot && trp === room.state.pending.trade.buyerPid) {
+        try { AI.respondTrade(room.state); } catch (err) { console.error('[trade-ai]', err); }
+      }
+    }
     if (isReactionPhase(room.state) && !room.reaction) {
       const waiting = startReaction(room);
       if (waiting) { broadcast(room); return; }
@@ -432,12 +442,16 @@ export function createGameServer(options = {}) {
     const p = state && state.players[member.pid];
     if (!state || !p || p.isBot || p.out || state.over) return false;
     settleReactionForExit(room);
+    if (state.pending && state.pending.trade && state.pending.trade.buyerPid === member.pid) {
+      delete state.pending.trade;
+      G.log(state, 'deal', '↩️ ' + p.name + ' 已退出，转卖协商自动取消');
+    }
     p.out = true;
     G.log(state, 'event', p.name + (leaving ? ' 离开房间，视同认输' : ' 认输，退出本局'));
-    state.pending = null;
     const wasCur = state.cur === member.pid;
     const alive = state.players.filter((q) => !q.out);
     if (wasCur) {
+      state.pending = null;
       state.dice = null;
       state.moveInfo = null;
       G.advance(state);
@@ -662,6 +676,52 @@ export function createGameServer(options = {}) {
       return out;
     }
 
+    if (action === 'tradeOffer') {
+      const st = room.state;
+      must(room.stage === 'playing' && st, '对局还没有开始');
+      must(!st.over, '本局已经结束');
+      must(st.phase === 'deal' && st.pending && st.pending.card, '现在没有可以转卖的机会卡');
+      must(member.pid === st.cur, '只有抽到机会卡的人可以发起转卖');
+      must(!st.pending.trade, '已经有一笔转卖正在协商');
+      must(G.dealCanResell(st.pending.card), '这张机会卡不允许转卖');
+      const buyerPid = Number(msg.buyerPid), price = Number(msg.price);
+      must(Number.isInteger(buyerPid) && buyerPid >= 0 && buyerPid < st.players.length, '请选择一位买家');
+      must(Number.isInteger(price) && price >= 0 && price <= 1000000000, '转卖价必须是 0 或正整数');
+      must(buyerPid !== member.pid, '不能把机会卖给自己');
+      const buyer = st.players[buyerPid];
+      must(buyer && !buyer.out && buyer.stage !== 'fast-track', '这位玩家现在不能接手机会');
+      must(buyer.cash >= price, '买家的现金不足以支付这个转卖价');
+      must(G.startTrade(st, buyerPid, price), '不能发起这次转卖');
+      afterChange(room);
+      return { changed: true };
+    }
+
+    if (action === 'tradeResponse') {
+      const st = room.state;
+      must(room.stage === 'playing' && st, '对局还没有开始');
+      must(!st.over, '本局已经结束');
+      must(st.phase === 'deal' && st.pending && st.pending.trade, '现在没有正在协商的转卖');
+      const decision = String(msg.decision || '');
+      must(decision === 'accept' || decision === 'reject' || decision === 'counter', '未知的转卖回应');
+      const price = Number(msg.price);
+      if (decision === 'counter') must(Number.isInteger(price) && price >= 0 && price <= 1000000000, '还价必须是 0 或正整数');
+      must(member.pid === G.tradeResponderPid(st), '现在不是由你回应这笔转卖');
+      const ok = G.respondTrade(st, member.pid, decision, decision === 'counter' ? price : undefined);
+      must(ok, decision === 'counter' ? '还价需与当前价格不同，且不能超过买方现金' : '这次转卖已经不能成交');
+      afterChange(room);
+      return { changed: true };
+    }
+
+    if (action === 'tradeCancel') {
+      const st = room.state;
+      must(room.stage === 'playing' && st, '对局还没有开始');
+      must(!st.over, '本局已经结束');
+      must(st.phase === 'deal' && st.pending && st.pending.trade, '现在没有正在协商的转卖');
+      must(G.cancelTrade(st, member.pid), '只有买卖双方可以撤回这笔转卖');
+      afterChange(room);
+      return { changed: true };
+    }
+
     if (action === 'reaction') {
       must(room.reaction, '现在没有等待中的卖出决定');
       must(member.pid === room.reaction.decisionPid, '还没轮到你做卖出决定');
@@ -709,6 +769,7 @@ export function createGameServer(options = {}) {
       }
       case 'buyDeal': {
         must(state.phase === 'deal' && state.pending && state.pending.card, '现在没有待买入的机会卡');
+        must(!(state.pending && state.pending.trade), '正在协商转卖机会，请先接受、拒绝或撤回');
         const card = state.pending.card;
         if (card.type === 'stock') {
           const shares = Number(msg.shares);
@@ -723,6 +784,7 @@ export function createGameServer(options = {}) {
       }
       case 'passDeal': {
         must(state.phase === 'deal' && state.pending && state.pending.card, '现在没有待放弃的机会卡');
+        must(!(state.pending && state.pending.trade), '正在协商转卖机会，请先接受、拒绝或撤回');
         G.resolveDeal(state, { buy: false });
         handled = true;
         break;
@@ -744,7 +806,10 @@ export function createGameServer(options = {}) {
       }
       case 'marketSkip': {
         must(state.phase === 'market' && state.pending && state.pending.card, '现在没有市场风云需要结算');
-        must(state.pending.card.kind !== 'buyer', '这张市场卡需要先处理卖出决定');
+        must(
+          state.pending.card.kind !== 'buyer' || G.marketEligible(state, state.pending.card).length === 0,
+          '这张市场卡需要先处理卖出决定'
+        );
         G.resolveMarket(state, {});
         handled = true;
         break;

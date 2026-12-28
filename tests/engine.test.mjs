@@ -221,6 +221,103 @@ function fresh(n = 2, seed = 7) {
   ok(st.log.filter((l) => l.kind === 'ai').length > 5, 'AI 决策有详细日志');
 }
 
+/* 12. 转卖机会（原版 51 张可转卖卡 + 双方议价 + 资产归买家） */
+{
+  const smallSellable = D.smallDeals.filter((c) => G.dealCanResell(c));
+  const bigSellable = D.bigDeals.filter((c) => G.dealCanResell(c));
+  eq(smallSellable.length, 12, '可转卖的小生意卡 12 张（S01–S12）');
+  eq(bigSellable.length, 39, '可转卖的大买卖卡 39 张（B01–B39）');
+  ok(G.dealCanResell(D.bigDeals.find((c) => c.id === 'B39')), 'B39 招募有限合伙人可转卖');
+  ok(!G.dealCanResell(D.smallDeals.find((c) => c.id === 'S13')), 'S13 全员买卖优先股不是机会卡转卖');
+  ok(!G.dealCanResell(D.smallDeals.find((c) => c.id === 'S17')), '职工股票机会卡不可转卖');
+  ok(!G.dealCanResell(D.bigDeals.find((c) => c.id === 'B40')), '土地大买卖卡不可转卖');
+
+  const st = fresh(3, 21);
+  st.players.forEach((p) => { p.cash = 30000; });
+  const card = D.bigDeals.find((c) => c.id === 'B09');
+  st.cur = 0; st.phase = 'deal'; st.pending = { type: 'deal', deck: 'big', card };
+  eq(G.tradeBuyerList(st).map((p) => p.name), ['P2', 'P3'], '可向其他老鼠赛跑玩家报价');
+  ok(!G.startTrade(st, 1, -1), '负数转卖价无效');
+  ok(!G.startTrade(st, 1, 12.5), '小数转卖价无效');
+  ok(!G.startTrade(st, 0, 1000), '不能卖给自己');
+  ok(!G.startTrade(st, 1, 30001), '超过买方现金的报价不能发出');
+  ok(G.startTrade(st, 1, 3000), '抽卡者可向另一位玩家发出转卖报价');
+  ok(!G.startTrade(st, 2, 1000), '已有进行中的报价不能重复发起');
+  ok(!G.respondTrade(st, 0, 'accept'), '报价方不能自己接受自己的报价');
+  ok(!G.respondTrade(st, 2, 'accept'), '第三位玩家不能替买方接受');
+  ok(G.respondTrade(st, 1, 'counter', 2000), '买方可以还价');
+  eq(st.pending.trade.proposedBy, 'buyer', '还价方变为买方');
+  eq(st.pending.trade.price, 2000, '还价金额写入协商状态');
+  ok(!G.respondTrade(st, 0, 'counter', 2000), '不能还出与当前价相同的价格');
+  ok(G.respondTrade(st, 0, 'accept'), '卖方可以接受买方还价');
+  eq(st.phase, 'end', '成交后机会卡结清，轮到抽卡者结束回合');
+  eq(st.pending, null, '成交后清空待办和协商状态');
+  eq(st.players[0].cash, 32000, '卖方收到议定的转卖价 $2,000');
+  eq(st.players[1].cash, 16000, '买方支付 $2,000 转卖价 + $12,000 首付');
+  eq(st.players[0].assets.length, 0, '卖方没有得到资产');
+  eq(st.players[1].assets.length, 1, '资产直接归买方');
+  eq(st.players[1].assets[0].name, card.name, '买方得到卡面资产');
+  ok(st.log.some((l) => l.kind === 'deal' && l.text.includes('议价 $2,000')), '成交写入转卖记录');
+  ok(st.log.some((l) => l.kind === 'buy' && l.text.startsWith('P2 买下')), '买方买入写入记录');
+}
+{
+  const st = fresh(2, 22);
+  st.players.forEach((p) => { p.cash = 30000; });
+  const card = D.bigDeals.find((c) => c.id === 'B09');
+  st.cur = 0; st.phase = 'deal'; st.pending = { type: 'deal', deck: 'big', card };
+  ok(G.startTrade(st, 1, 1000), '发起报价');
+  ok(G.respondTrade(st, 1, 'reject'), '买方可以拒绝');
+  ok(!st.pending.trade && st.phase === 'deal', '拒绝后清空协商，机会卡仍属于抽卡者可自用或放弃');
+  ok(G.resolveDeal(st, { buy: true }), '拒绝后抽卡者仍可自己买下');
+  eq(st.players[0].assets[0].name, card.name, '自用买下归抽卡者');
+
+  const st2 = fresh(2, 23);
+  st2.players[0].cash = 10000; st2.players[1].cash = 13000;
+  st2.cur = 0; st2.phase = 'deal'; st2.pending = { type: 'deal', deck: 'big', card };
+  ok(G.startTrade(st2, 1, 2000), '买方只有 $13,000 也能报价购买（首付可贷款）');
+  ok(G.respondTrade(st2, 1, 'accept'), '买方接受后自动补足首付贷款');
+  eq(st2.players[1].cash, 0, '买方：13000 - 2000 转卖价 + 借 1000 - 12000 首付 = 0');
+  eq(st2.players[1].debts.bankLoan, 1000, '首付差额自动借入 $1,000 银行贷款');
+  eq(st2.players[0].cash, 12000, '卖方收到 $2,000');
+
+  const st3 = fresh(2, 24);
+  st3.cur = 0; st3.phase = 'deal'; st3.pending = { type: 'deal', deck: 'big', card: D.smallDeals.find((c) => c.id === 'S17') };
+  ok(!G.startTrade(st3, 1, 0), '非可转卖卡不能走转卖流程');
+}
+{
+  const card = D.bigDeals.find((c) => c.id === 'B09');
+  const st = G.newGame({ players: [{ name: 'H', isBot: false }, { name: 'B', isBot: true }], seed: 31 });
+  st.players.forEach((p) => { p.cash = 30000; });
+  st.cur = 0; st.phase = 'deal'; st.pending = { type: 'deal', deck: 'big', card };
+  ok(G.startTrade(st, 1, 1000), '向机器人买家报价');
+  const rec = AI.respondTrade(st);
+  ok(!!rec && rec.type === 'ai', '机器人买家给出可解释的回应');
+  ok(!st.pending, '机器人在自己的估值范围内接受并立即成交');
+  eq(st.players[1].assets[0].name, card.name, '机器人买家获得资产');
+  eq(st.players[0].cash, 31000, '人类卖方收到转卖价');
+  ok(st.log.some((l) => l.kind === 'ai' && l.text.includes('接受转卖报价')), '机器人接受报价写入 AI 日志');
+
+  const st2 = G.newGame({ players: [{ name: 'H', isBot: false }, { name: 'B', isBot: true }], seed: 32 });
+  st2.players.forEach((p) => { p.cash = 30000; });
+  st2.cur = 0; st2.phase = 'deal'; st2.pending = { type: 'deal', deck: 'big', card };
+  ok(G.startTrade(st2, 1, 10000), '向机器人报出高于其估值的价格');
+  const rec2 = AI.respondTrade(st2);
+  ok(!!rec2 && rec2.type === 'ai', '机器人会回应超出估值的报价');
+  ok(st2.pending && st2.pending.trade && st2.pending.trade.proposedBy === 'buyer', '机器人选择还价');
+  ok(st2.pending.trade.price > 0 && st2.pending.trade.price < 10000, '机器人还价低于卖方要价');
+  ok(st2.log.some((l) => l.kind === 'ai' && l.text.includes('还价')), '机器人还价写入 AI 日志');
+  ok(G.respondTrade(st2, 0, 'accept'), '卖方接受机器人的还价即可成交');
+  eq(st2.players[1].assets[0].name, card.name, '还价成交后资产归机器人');
+
+  const st3 = G.newGame({ players: [{ name: 'H', isBot: false }, { name: 'B', isBot: true }], seed: 33 });
+  st3.players.forEach((p) => { p.cash = 5000; });
+  st3.cur = 0; st3.phase = 'deal'; st3.pending = { type: 'deal', deck: 'big', card };
+  ok(G.startTrade(st3, 1, 100), '向现金不足的机器人报价');
+  AI.respondTrade(st3);
+  ok(st3.pending && !st3.pending.trade, '机器人现金不够首付和安全垫时拒绝，协商清除');
+  ok(st3.log.some((l) => l.kind === 'ai' && l.text.includes('拒绝')), '机器人拒绝写入 AI 日志');
+}
+
 console.log('\n──────────────────────────────────────────');
 if (failures.length) { console.log('失败：'); failures.forEach((f) => console.log('  ✗ ' + f)); }
 console.log(`\n通过 ${passed} / ${passed + failed}${failed ? `，失败 ${failed}` : '，全部通过 ✓'}`);

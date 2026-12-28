@@ -33,6 +33,7 @@
     toast: null,
     aiBanner: null,
     aiPaused: false,        // AI 抽卡后停住，等人类看完点击继续
+    tradeDraft: null,       // 本地“转卖机会”报价草稿（尚未发给其他玩家）
   };
 
   try { var qsp = new URLSearchParams(location.search).get('speed'); if (qsp) ui.speed = +qsp; else { var sp = localStorage.getItem(SPEED_KEY); if (sp) ui.speed = +sp; } } catch (e) {}
@@ -156,7 +157,8 @@
   var TIP_RAT_RULES = {
     opportunity: [
       '停在机会格时，在「小生意」和「大买卖」中二选一抽一张卡，再按卡面决定买入或放弃。',
-      '小生意门槛较低；大买卖通常涉及更大的房产或企业。若抽到股票机会卡，抽卡者可以买入，其他持有该股票的人也可以按今日价卖出。'
+      '小生意门槛较低；大买卖通常涉及更大的房产或企业。若抽到股票机会卡，抽卡者可以买入，其他持有该股票的人也可以按今日价卖出。',
+      '已买下的房产、企业等资产不能直接卖给其他玩家；只有卡面明确注明可以转卖的机会卡，抽卡者才可将「机会」按双方议价转给他人，买家仍须立即按卡面价买入。'
     ],
     doodad: [
       '停在额外支出格，抽一张「额外支出卡」，按卡面金额立即支付。',
@@ -475,7 +477,8 @@
       '<li>初始「现金流量日」收入 = 非工资收入按千元四舍五入后 × 100。</li></ul>' +
       '<h3>老鼠赛跑的格子</h3><ul>' +
       '<li><b>银行结算日</b>：停在或经过领月现金流（负则付）。必须主动要，忘领作废。</li>' +
-      '<li><b>机会</b>：二选一抽「小生意」或「大买卖」。小生意 ≤ $5,000，大买卖 $6,000 起。</li>' +
+          '<li><b>机会</b>：二选一抽「小生意」或「大买卖」。小生意 ≤ $5,000，大买卖 $6,000 起。已买下的资产不能直接卖给其他玩家；仅卡面写明可转卖的机会可由抽卡者议价转让，买家须立即按卡面价买入。</li>' +
+          '<li><b>转卖机会</b>：卡面写有 “Use this yourself or sell to another player.” 的 51 张房产/企业机会卡，抽卡者可在自己的卡面点「转卖机会…」，选择买家并报价；买方可接受、拒绝或还价，反复议价直到成交。成交时买方先付转卖价给抽卡者，再按卡面首付立即买下资产；首付不足会按规则自动贷款。</li>' +
       '<li><b>市场风云</b>：所有持有卡上资产的玩家都可按价出售。</li>' +
       '<li><b>额外支出</b>：强制支付。 <b>慈善</b>：捐总收入 10% → 3 轮可掷 2 粒骰子。</li>' +
       '<li><b>孩子</b>：最多 3 个，每个孩子支出加入总支出。 <b>失业</b>：付总支出，停 2 轮（慈善失效）。</li></ul>' +
@@ -569,6 +572,103 @@
       '<div class="modalfoot"><button class="btn ghost" data-act="randomDream">随机选一个</button>' + onlineFoot + '</div></div></div>';
   }
 
+  /* ----------------------------- 转卖机会 ----------------------------- */
+  function suggestResalePrice(card, buyer) {
+    var cf = Number(card && card.cf) || 0;
+    if (cf <= 0) return 0;
+    var price = Math.max(100, Math.round(cf * 6 / 100) * 100);
+    // 默认报价不要超过买家现有现金；先给一个容易谈成的礼貌价。
+    if (buyer && buyer.cash < price) price = Math.max(0, Math.floor(buyer.cash * 0.5 / 100) * 100);
+    return price;
+  }
+
+  function tradeCardFactsHTML(c) {
+    return '<div class="card-top">' + (c.type === 'business' ? '🏭 ' : '🏠 ') + esc(c.name) + '</div>' +
+      '<p class="carddesc">' + esc(c.desc || '') + '</p>' +
+      '<div class="cardnums"><div><span>总成本</span><b>' + money(c.cost) + '</b></div><div><span>首期支付</span><b>' + money(c.down) + '</b></div>' +
+      '<div><span>抵押贷款</span><b>' + money(c.mortgage || 0) + '</b></div>' +
+      '<div><span>月现金流</span><b class="' + (c.cf < 0 ? 'neg' : 'pos') + '">' + (c.cf >= 0 ? '+' : '') + money(c.cf) + '</b></div></div>';
+  }
+
+  function tradeViewerRole(t) {
+    if (!ONLINE) return 'respond';
+    if (!online.me) return 'observer';
+    var pid = online.me.pid;
+    if (pid === t.sellerPid) return t.proposedBy === 'buyer' ? 'respond' : 'wait';
+    if (pid === t.buyerPid) return t.proposedBy === 'seller' ? 'respond' : 'wait';
+    return 'observer';
+  }
+
+  function tradeDraftHTML(pd) {
+    var c = pd.card;
+    var buyers = G.tradeBuyerList(state);
+    var wanted = ui.tradeDraft && ui.tradeDraft.buyerPid !== undefined ? ui.tradeDraft.buyerPid : -1;
+    var hasWanted = buyers.some(function (p) { return p.id === wanted; });
+    var selected = hasWanted ? wanted : (buyers[0] ? buyers[0].id : -1);
+    var selectedBuyer = buyers.filter(function (p) { return p.id === selected; })[0] || null;
+    var price = ui.tradeDraft && ui.tradeDraft.price !== undefined ? ui.tradeDraft.price : suggestResalePrice(c, selectedBuyer);
+    var opts = buyers.map(function (p) {
+      return '<option value="' + p.id + '"' + (p.id === selected ? ' selected' : '') + '>' + esc(p.name) + ' · 现金 ' + money(p.cash) + '</option>';
+    }).join('');
+    return '<div class="overlay"><div class="modal tradecardmodal" role="dialog" aria-modal="true">' +
+      '<div class="modal-kicker">RESELL THE OPTION · 转卖机会</div>' +
+      tradeCardFactsHTML(c) +
+      '<div class="tradebox"><h3>把购买权转让给谁？</h3>' +
+      '<p class="muted">卡面明确允许：这张机会卡可以自用，也可以按双方谈好的价格，把“购买这个投资的机会”转给另一位老鼠赛跑中的玩家。</p>' +
+      '<div class="tradefields"><label>买家<select id="tradeBuyer">' + opts + '</select></label>' +
+      '<label>转卖价 $<input id="tradePriceInput" type="number" min="0" step="100" value="' + esc(price) + '"></label></div>' +
+      '<p class="trade-rule-note">买方接受后先付你转卖价，再按卡面首付买下资产；如果买方现金不够首付，会按现有规则向银行贷款。对方也可以拒绝或还价。</p>' +
+      '<div class="modalfoot"><button class="btn primary" data-act="tradeOfferSend">发送报价</button>' +
+      '<button class="btn ghost" data-act="tradeDraftCancel">返回</button></div></div></div></div>';
+  }
+
+  function tradeHTML(t) {
+    var c = state.pending.card, seller = state.players[t.sellerPid], buyer = state.players[t.buyerPid];
+    if (!seller || !buyer) return '';
+    var role = tradeViewerRole(t);
+    var responderPid = G.tradeResponderPid(state), responder = state.players[responderPid];
+    var down = c.down || 0, price = t.price;
+    var after = buyer.cash - price;
+    var shortfall = Math.max(0, down - after);
+    var loan = shortfall > 0 ? Math.ceil(shortfall / 1000) * 1000 : 0;
+    var interest = Math.round(loan * 0.1);
+    var proposedBySeller = t.proposedBy === 'seller';
+    var priceLabel = proposedBySeller ? seller.name + ' 的报价' : buyer.name + ' 的还价';
+    var h = '<div class="overlay"><div class="modal tradecardmodal" role="dialog" aria-modal="true">' +
+      '<div class="modal-kicker">NEGOTIATING · 转卖机会议价</div>' +
+      tradeCardFactsHTML(c) +
+      '<div class="tradebox"><div class="traderow"><span>卖方 · 抽卡者</span><b>' + esc(seller.name) + '</b></div>' +
+      '<div class="traderow"><span>买方</span><b>' + esc(buyer.name) + '</b></div>' +
+      '<div class="tradeprice"><span>' + esc(priceLabel) + '</span><strong>' + money(price) + '</strong></div>' +
+      '<div class="traderow"><span>买方现有现金</span><b>' + money(buyer.cash) + '</b></div></div>';
+    if (role === 'respond') {
+      var buyerResponding = responderPid === t.buyerPid;
+      h += '<p class="tradeask">' + (buyerResponding
+        ? '<b>' + esc(buyer.name) + '</b>，是否接受这个转卖报价？接受后，你要付给卖方 <b>' + money(price) + '</b>，再付卡面首付 <b>' + money(down) + '</b> 买下「' + esc(c.name) + '」。'
+        : '<b>' + esc(seller.name) + '</b>，是否接受 <b>' + esc(buyer.name) + '</b> 的还价？接受后，买方付你 <b>' + money(price) + '</b>，并立即以卡面首付买下「' + esc(c.name) + '」。') + '</p>';
+      if (loan > 0) h += '<p class="warnline">买方付完转卖价后，首付还差 ' + money(shortfall) + '；成交会自动向银行借 ' + money(loan) + '（月息 10%，每月利息 +' + money(interest) + '）。</p>';
+      else h += '<p class="muted">买方现金足够：付完转卖价和首付后，还能剩 ' + money(after - down) + '。</p>';
+      h += '<div class="tradeactions"><button class="btn primary" data-act="tradeAccept">接受，成交</button>' +
+        '<button class="btn ghost" data-act="tradeReject">拒绝</button></div>' +
+        '<div class="tradecounter"><label for="tradeCounterPrice">另提一个价格 $</label><input id="tradeCounterPrice" type="number" min="0" step="100" value="' + t.price + '">' +
+        '<button class="btn gold" data-act="tradeCounter">还价</button></div>' +
+        '<p class="trade-rule-note">' + (buyerResponding ? '接受后由你作为买方买下资产，卖方取得转卖价。' : '接受后买方买下资产，你取得转卖价。') +
+        '还价会发回给对方，由对方接受、拒绝或继续还价。</p>';
+    } else if (role === 'wait') {
+      var waitOther = online.me.pid === t.sellerPid ? buyer : seller;
+      var cancelLabel = online.me.pid === t.sellerPid ? '撤回报价' : '撤回还价';
+      h += '<div class="trade-wait-note">⏳ 等待 <b>' + esc(waitOther.name) + '</b> ' + (proposedBySeller ? '考虑你的报价' : '回应你的还价') + '…</div>' +
+        '<p class="muted">对方可以接受、拒绝或还价。在对方回应前，你可以撤回并重新决定。</p>' +
+        '<div class="modalfoot"><button class="btn ghost" data-act="tradeCancel">' + cancelLabel + '</button></div>';
+    } else {
+      h += '<div class="trade-wait-note">👀 正在协商：' + esc(seller.name) + ' 与 ' + esc(buyer.name) + ' 正在议价，等待 <b>' + esc(responder ? responder.name : '') + '</b> ' +
+        (proposedBySeller ? '回应卖方报价' : '回应买方还价') + '…</div>' +
+        '<p class="muted">只有买卖双方可以接受、拒绝或还价；你目前是旁听。</p>';
+    }
+    h += '</div></div>';
+    return h;
+  }
+
   /* ----------------------------- 弹窗：待处理事项 ----------------------------- */
   function pendingHTML() {
     if (ui.busy || ui.anim) return '';
@@ -583,6 +683,8 @@
 
       case 'deal': {
         var c = pd.card, body = '';
+        if (pd.trade) return tradeHTML(pd.trade);
+        if (ui.tradeDraft) return tradeDraftHTML(pd);
         if (c.type === 'stock') {
           body = '<div class="card-top">📈 ' + esc(c.name) + '</div><p class="carddesc">' + esc(c.desc || '') + '</p>' +
             '<div class="cardnums"><div><span>今日价格</span><b>' + money(c.price) + '</b></div><div><span>价格范围</span><b>' + money(c.lo) + ' – ' + money(c.hi) + '</b></div>' +
@@ -605,11 +707,16 @@
           body = '<div class="card-top">⚠️ 事件 · ' + esc(c.name) + '</div><p class="carddesc">' + esc(c.desc || '') + '</p><p>如果你拥有出租房产，支付 <b>' + money(c.cost) + '</b>；否则不受影响。</p>' +
             '<div class="modalfoot"><button class="btn primary" data-act="resolveSpecialDeal">知道了</button></div>';
         } else {
+          var canResell = G.dealCanResell(c);
+          var tradeBuyers = canResell ? G.tradeBuyerList(state) : [];
           body = '<div class="card-top">' + (c.type === 'business' ? '🏭 ' : '🏠 ') + esc(c.name) + '</div><p class="carddesc">' + esc(c.desc || '') + '</p>' +
             '<div class="cardnums"><div><span>总成本</span><b>' + money(c.cost) + '</b></div><div><span>首期支付</span><b>' + money(c.down) + '</b></div><div><span>抵押贷款</span><b>' + money(c.mortgage || 0) + '</b></div>' +
             '<div><span>月现金流</span><b class="' + (c.cf < 0 ? 'neg' : 'pos') + '">' + (c.cf >= 0 ? '+' : '') + money(c.cf) + '</b></div></div>' +
             (cur().cash < c.down ? '<p class="warnline">现金不够付首付（差 ' + money(c.down - cur().cash) + '）—— 买入会自动向银行借 $1,000 整数倍的贷款（月息 10%）</p>' : '') +
-            '<div class="modalfoot"><button class="btn primary" data-act="buyDeal">买下（付首付 ' + money(c.down) + '）</button><button class="btn ghost" data-act="passDeal">放弃</button></div>';
+            (canResell ? '<p class="tradehintline">💬 卡面允许“自用或转卖给其他玩家”。' + (tradeBuyers.length ? '可以把购买权按双方议价转让给另一位玩家。' : '当前没有可接手的其他玩家。') + '</p>' : '') +
+            '<div class="modalfoot"><button class="btn primary" data-act="buyDeal">买下（付首付 ' + money(c.down) + '）</button>' +
+            (tradeBuyers.length ? '<button class="btn gold" data-act="tradeDraft">转卖机会…</button>' : '') +
+            '<button class="btn ghost" data-act="passDeal">放弃</button></div>';
         }
         return '<div class="overlay"><div class="modal cardmodal">' + body + '</div></div>';
       }
@@ -638,7 +745,7 @@
         if (mc.kind === 'buyer') {
           var elig = G.marketEligible(state, mc);
           if (pd.humanChoice) elig = elig.filter(function (e) { return !state.players[e.pid].isBot; });
-          if (!elig.length) return '<div class="overlay"><div class="modal">' + head + '<p class="muted">目前没有玩家持有符合条件的资产。</p><div class="modalfoot"><button class="btn primary" data-act="marketSkip">知道了</button></div></div></div>';
+          if (!elig.length) return '<div class="overlay"><div class="modal">' + head + '<p class="muted">目前没有玩家持有符合条件的资产。</p><div class="modalfoot"><button class="btn primary" data-act="marketSkip">知道了，关闭卡片</button></div></div></div>';
           var list = elig.map(function (e) {
             var a = e.asset, owner = state.players[e.pid], price = G.marketPrice(mc, a), net = price - (a.mortgage || 0);
             var bot = owner.isBot ? AI.evalSell(state, mc, e.pid, a) : null;
@@ -764,6 +871,7 @@
         '<div class="modalfoot">' + again + '</div></div></div>';
     }
     if (ONLINE && online.reaction) return onlineReactionHTML();
+    if (ONLINE && state.pending && state.pending.trade) return pendingHTML();
     var ph = pendingHTML();
     if (ph && ONLINE) {
       if (!onlineCanAct()) return onlineReadonlyOverlay(ph);
@@ -918,6 +1026,7 @@
     ui.anim = null;
     ui.diceFaces = null;
     ui.aiPaused = false;
+    ui.tradeDraft = null;
     if (snap.room.stage === 'lobby') {
       state = null;
       dreamQueue = [];
@@ -1233,6 +1342,19 @@
     return true;
   }
 
+  function sendOnlineTradeAction(action, extra) {
+    if (online.pending || !online.room || !state) return false;
+    online.pending = true;
+    postOnlineAction(action, extra).then(function () {
+      online.pending = false;
+    }).catch(function (e) {
+      online.pending = false;
+      showOnlineToast(e.message || '转卖操作没有成功', 'error');
+      renderOnlineView();
+    });
+    return true;
+  }
+
   function sendOnlineGameAction(action, extra) {
     if (!onlineCanSubmit(action)) return false;
     online.pending = true;
@@ -1351,6 +1473,33 @@
       if (act === 'randomDream') { chooseOnlineDream(D.dreams[Math.floor(Math.random() * D.dreams.length)].id); return; }
       return;
     }
+    if (act === 'tradeDraft') {
+      if (!onlineCanAct() || !state.pending || !G.dealCanResell(state.pending.card)) return;
+      var buyers = G.tradeBuyerList(state);
+      if (!buyers.length) return;
+      ui.tradeDraft = { buyerPid: buyers[0].id, price: suggestResalePrice(state.pending.card, buyers[0]) };
+      renderOnlineView(); return;
+    }
+    if (act === 'tradeDraftCancel') { ui.tradeDraft = null; renderOnlineView(); return; }
+    if (act === 'tradeOfferSend') {
+      var tb = document.getElementById('tradeBuyer'), tp = document.getElementById('tradePriceInput');
+      var rawPrice = tp ? String(tp.value).trim() : '';
+      var offerPrice = Number(rawPrice);
+      if (rawPrice === '' || !Number.isFinite(offerPrice)) { showOnlineToast('请输入转卖价（0 或正整数）', 'error'); return; }
+      if (sendOnlineTradeAction('tradeOffer', { buyerPid: Number(tb && tb.value), price: offerPrice })) ui.tradeDraft = null;
+      return;
+    }
+    if (act === 'tradeAccept') { sendOnlineTradeAction('tradeResponse', { decision: 'accept' }); return; }
+    if (act === 'tradeReject') { sendOnlineTradeAction('tradeResponse', { decision: 'reject' }); return; }
+    if (act === 'tradeCounter') {
+      var ci = document.getElementById('tradeCounterPrice');
+      var rawCounter = ci ? String(ci.value).trim() : '';
+      var counterPrice = Number(rawCounter);
+      if (rawCounter === '' || !Number.isFinite(counterPrice)) { showOnlineToast('请输入还价（0 或正整数）', 'error'); return; }
+      sendOnlineTradeAction('tradeResponse', { decision: 'counter', price: counterPrice });
+      return;
+    }
+    if (act === 'tradeCancel') { sendOnlineTradeAction('tradeCancel', {}); return; }
     if (act === 'onlineConfirmReaction') {
       var ids = [];
       Array.prototype.forEach.call(document.querySelectorAll('[data-online-sell]'), function (cb) {
@@ -1403,6 +1552,7 @@
   }
 
   function onlineHotkey(e) {
+    if (e.key === 'Escape' && ui.tradeDraft) { ui.tradeDraft = null; renderOnlineView(); return; }
     if (e.key === 'Escape' && ui.modal) { ui.modal = null; renderOnlineView(); return; }
     if (!state || ui.modal || !onlineCanAct()) return;
     var tag = e.target && e.target.tagName;
@@ -1467,7 +1617,7 @@
       if (p.isBot) p.dream = D.dreams[Math.floor(Math.random() * D.dreams.length)].id;
       else dreamQueue.push(p.id);
     });
-    ui.modal = null; ui.busy = false; ui.anim = null; ui.aiPaused = false;
+    ui.modal = null; ui.busy = false; ui.anim = null; ui.aiPaused = false; ui.tradeDraft = null;
     save();
     render();
   }
@@ -1587,6 +1737,17 @@
     if (state && !state.over && state.players[state.cur].isBot && !(state.pending && state.pending.humanChoice)) scheduleAI(300);
   }
 
+  // 离线/同屏模式下，转卖给机器人后立刻让机器人买家估值并回应。
+  function runBotTradeReplies() {
+    var guard = 0;
+    while (state && state.pending && state.pending.trade && guard++ < 6) {
+      var rp = G.tradeResponderPid(state);
+      var p = state.players[rp];
+      if (!p || !p.isBot || rp !== state.pending.trade.buyerPid) break;
+      if (!AI.respondTrade(state)) break;
+    }
+  }
+
   /* ----------------------------- 事件 ----------------------------- */
   document.addEventListener('click', function (e) {
     var target = e.target;
@@ -1624,7 +1785,7 @@
     if (act === 'showRules') { ui.modal = { kind: 'rules' }; render(); return; }
     if (act === 'closeModal') { ui.modal = null; render(); return; }
     if (act === 'openStatement') { ui.statementPid = +el.getAttribute('data-pid') || state.cur; ui.modal = { kind: 'statement' }; render(); return; }
-    if (act === 'restart') { if (state && !state.over && !window.confirm('当前这局还没结束，确定重新开始吗？')) return; state = null; dreamQueue = []; ui.modal = null; ui.busy = false; ui.aiPaused = false; clearSave(); renderSetup(); return; }
+    if (act === 'restart') { if (state && !state.over && !window.confirm('当前这局还没结束，确定重新开始吗？')) return; state = null; dreamQueue = []; ui.modal = null; ui.busy = false; ui.aiPaused = false; ui.tradeDraft = null; clearSave(); renderSetup(); return; }
     if (act === 'toggleLogFilter') { ui.logOnlyAI = !ui.logOnlyAI; render(); return; }
     if (act === 'openLoan') { ui.modal = { kind: 'loan' }; render(); return; }
     if (act === 'openRepay') { ui.modal = { kind: 'repay' }; render(); return; }
@@ -1640,6 +1801,41 @@
     if (act === 'endTurn') { G.endTurn(state); state.dice = null; state.moveInfo = null; save(); render(); if (state.players[state.cur].isBot) scheduleAI(); return; }
 
     if (act === 'chooseDeal') { G.chooseDeal(state, el.getAttribute('data-deck')); save(); render(); return; }
+    if (act === 'tradeDraft') {
+      if (!state.pending || state.phase !== 'deal' || !G.dealCanResell(state.pending.card)) return;
+      var buyers = G.tradeBuyerList(state);
+      if (!buyers.length) return;
+      ui.tradeDraft = { buyerPid: buyers[0].id, price: suggestResalePrice(state.pending.card, buyers[0]) };
+      render(); return;
+    }
+    if (act === 'tradeDraftCancel') { ui.tradeDraft = null; render(); return; }
+    if (act === 'tradeOfferSend') {
+      var sel = document.getElementById('tradeBuyer'), inp = document.getElementById('tradePriceInput');
+      var raw = inp ? String(inp.value).trim() : '';
+      var offerPrice = Number(raw);
+      if (raw === '' || !Number.isFinite(offerPrice)) { showOnlineToast('请输入转卖价（0 或正整数）', 'error'); return; }
+      if (!G.startTrade(state, Number(sel && sel.value), offerPrice)) { showOnlineToast('无法发送报价：请检查买家与转卖价（不能超过买方现金）', 'error'); return; }
+      ui.tradeDraft = null;
+      runBotTradeReplies();
+      save(); render(); return;
+    }
+    if (act === 'tradeAccept' || act === 'tradeReject') {
+      var rpid = G.tradeResponderPid(state);
+      if (rpid >= 0 && G.respondTrade(state, rpid, act === 'tradeAccept' ? 'accept' : 'reject')) {
+        runBotTradeReplies(); save(); render();
+      } else showOnlineToast(act === 'tradeAccept' ? '成交失败：买方现金不足或报价已失效' : '无法拒绝这笔转卖', 'error');
+      return;
+    }
+    if (act === 'tradeCounter') {
+      var ci = document.getElementById('tradeCounterPrice');
+      var rawc = ci ? String(ci.value).trim() : '';
+      var cprice = Number(rawc);
+      if (rawc === '' || !Number.isFinite(cprice)) { showOnlineToast('请输入还价（0 或正整数）', 'error'); return; }
+      var rp2 = G.tradeResponderPid(state);
+      if (rp2 >= 0 && G.respondTrade(state, rp2, 'counter', cprice)) { runBotTradeReplies(); save(); render(); }
+      else showOnlineToast('还价没有被接受：需与原价不同，且不能超过买方现金', 'error');
+      return;
+    }
     if (act === 'buyDeal') {
       var c = state.pending.card;
       if (c.type === 'stock') G.resolveDeal(state, { buy: true, shares: +document.getElementById('shareAmt').value });
@@ -1669,6 +1865,10 @@
 
   document.addEventListener('input', function (e) {
     var t = e.target;
+    if (ui.tradeDraft && t && t.getAttribute) {
+      if (t.id === 'tradeBuyer') ui.tradeDraft.buyerPid = Number(t.value);
+      else if (t.id === 'tradePriceInput') ui.tradeDraft.price = t.value;
+    }
     if (ONLINE && t && t.getAttribute) {
       var of = t.getAttribute('data-online-field');
       if (of === 'name') online.name = t.value;
@@ -1680,6 +1880,7 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && closeCellPopover()) return;
     if (ONLINE) { onlineHotkey(e); return; }
+    if (e.key === 'Escape' && ui.tradeDraft) { ui.tradeDraft = null; render(); return; }
     if (e.key === 'Escape' && ui.modal) { ui.modal = null; render(); }
     if (!state || ui.busy || ui.modal || !isHumanTurn()) return;
     var tag = e.target && e.target.tagName;

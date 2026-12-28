@@ -577,3 +577,35 @@ em { font-style: normal; color: var(--gold2); }
   .onlinemenu { padding: 20px 18px; }
   .online-mode .modal { padding-bottom: 56px; }
 }
+
+/* 转卖机会：报价草稿与双方议价 */
+.tradecardmodal { width: min(640px, 100%); }
+.tradehintline { margin: 12px 0 0; padding: 8px 11px; border-left: 3px solid var(--gold); border-radius: 6px; background: rgba(190, 145, 60, .1); color: #e7d2a3; font-size: 13px; line-height: 1.65; }
+.tradebox { margin-top: 14px; padding: 14px; border: 1px solid rgba(232, 195, 106, .22); border-radius: 14px; background: rgba(8, 18, 27, .44); }
+.tradebox h3 { margin: 0 0 6px; font-size: 17px; }
+.tradebox > p:first-of-type { margin-top: 4px; }
+.tradefields { display: grid; grid-template-columns: 1.25fr .75fr; gap: 10px; margin: 12px 0 4px; }
+.tradefields label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.tradefields input, .tradefields select, .tradecounter input { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid #3c5364; border-radius: 8px; background: #0a1620; color: var(--ink); }
+.tradefields select { cursor: pointer; }
+.tradefields input:focus, .tradefields select:focus, .tradecounter input:focus { outline: none; border-color: rgba(232, 195, 106, .75); box-shadow: 0 0 0 3px rgba(232, 195, 106, .12); }
+.trade-rule-note { margin: 10px 0 0; color: #91a8b6; font-size: 12.5px; line-height: 1.75; }
+.traderow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13px; color: var(--muted); }
+.traderow b { color: #eef5f5; font-size: 15px; text-align: right; }
+.tradeprice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; padding: 9px 12px; border: 1px solid rgba(232, 195, 106, .3); border-radius: 10px; background: linear-gradient(135deg, rgba(213, 174, 93, .18), rgba(75, 130, 140, .12)); }
+.tradeprice span { color: #d4c59c; font-size: 13px; }
+.tradeprice strong { color: #ffe3a5; font-family: var(--font-display); font-size: 25px; line-height: 1.1; }
+.tradeask { margin: 14px 0 8px; color: #e5eef2; font-size: 14px; line-height: 1.75; }
+.tradeask b { color: #ffe3a5; }
+.tradeactions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.tradecounter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(140, 168, 182, .22); }
+.tradecounter label { color: var(--muted); font-size: 13px; }
+.tradecounter input { width: 128px; }
+.trade-wait-note { margin: 14px 0 8px; padding: 11px 13px; border: 1px solid rgba(137, 169, 185, .22); border-radius: 10px; background: rgba(8, 18, 27, .36); color: #c9dce6; font-size: 14px; line-height: 1.7; }
+.trade-wait-note b { color: #ffe3a5; }
+.log-deal { color: #e7cd96; }
+@media (max-width: 640px) {
+  .tradefields { grid-template-columns: 1fr; }
+  .tradeprice strong { font-size: 22px; }
+  .tradeactions .btn { flex: 1 1 auto; justify-content: center; }
+}
